@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 /// How long Studio holds onto the last `GettingMods` state while `tgg-melee`
 /// replaces itself via `tgg_restart_with` and reconnects on the same port.
 const RESTART_GRACE: Duration = Duration::from_secs(12);
+/// How long an accepted socket has to send a valid `hello` before being dropped.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Bound on buffered unread events or error acks if the UI is paused.
 const MAX_QUEUED: usize = 32;
 
@@ -301,6 +303,13 @@ pub struct Companion {
 impl Companion {
     /// Start listening on an ephemeral loopback port.
     pub fn start(waker: Option<Arc<dyn Fn() + Send + Sync>>) -> Result<Self, String> {
+        Self::start_with_hello_timeout(waker, HELLO_TIMEOUT)
+    }
+
+    fn start_with_hello_timeout(
+        waker: Option<Arc<dyn Fn() + Send + Sync>>,
+        hello_timeout: Duration,
+    ) -> Result<Self, String> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .map_err(|e| format!("companion bind: {e}"))?;
         let port = listener
@@ -335,6 +344,7 @@ impl Companion {
                     handle_client(
                         stream,
                         &t_token,
+                        hello_timeout,
                         &t_stopped,
                         &t_dirty,
                         &t_writer,
@@ -646,6 +656,7 @@ fn mark_dirty(dirty: &AtomicBool, waker: Option<&(dyn Fn() + Send + Sync)>) {
 fn handle_client(
     stream: TcpStream,
     expected_token: &str,
+    hello_timeout: Duration,
     stopped: &AtomicBool,
     dirty: &AtomicBool,
     writer: &Mutex<Option<TcpStream>>,
@@ -656,9 +667,11 @@ fn handle_client(
     waker: Option<&(dyn Fn() + Send + Sync)>,
 ) {
     let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(hello_timeout));
     let Ok(write_half) = stream.try_clone() else {
         return;
     };
+    let mut write_half = Some(write_half);
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     let mut authed = false;
@@ -674,18 +687,20 @@ fn handle_client(
             Ok(_) => {}
         }
         let Ok(msg) = serde_json::from_str::<WireMsg>(line.trim()) else {
+            if !authed {
+                break;
+            }
             continue;
         };
         if !authed {
             if msg.kind == "hello" && msg.v == 2 && msg.token == expected_token {
                 authed = true;
+                let _ = reader.get_ref().set_read_timeout(None);
                 if let Ok(mut r) = restarting_until.lock() {
                     *r = None;
                 }
                 if let Ok(mut w) = writer.lock() {
-                    *w = Some(write_half.try_clone().unwrap_or_else(|_| {
-                        panic!("clone tcp stream");
-                    }));
+                    *w = write_half.take();
                 }
                 if let Ok(mut s) = state.lock() {
                     *s = Some(LiveState {
@@ -1018,5 +1033,54 @@ mod tests {
         assert!(!server.is_restarting());
         assert_eq!(s.mod_set_id, "host_set");
         assert_eq!(s.online.room.players, vec!["saavy", "me"]);
+    }
+
+    #[test]
+    fn stalled_or_garbage_pre_hello_client_does_not_block_real_game() {
+        let server = Companion::start_with_hello_timeout(None, Duration::from_millis(60))
+            .expect("start companion");
+        let (_, val) = server.env_var();
+        let val = val.to_string_lossy();
+        let parts: Vec<&str> = val.split(':').collect();
+        let port: u16 = parts[1].parse().unwrap();
+        let token = parts[2];
+
+        // 1. Stalled socket that never sends hello must time out.
+        let _stalled = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect stalled");
+
+        // 2. Non-JSON garbage before hello must be rejected immediately.
+        let mut garbage = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect garbage");
+        writeln!(garbage, "not json").unwrap();
+
+        // 3. Real game connects after both and authenticates cleanly.
+        let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect real");
+        writeln!(
+            client,
+            "{{\"type\":\"hello\",\"v\":2,\"token\":\"{token}\",\"pid\":303,\"mod_set_id\":\"ok\",\"caps\":[\"match\"]}}"
+        )
+        .unwrap();
+
+        let mut authed = None;
+        for _ in 0..40 {
+            if let Some(s) = server.snapshot()
+                && s.pid == 303
+            {
+                authed = Some(s);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(
+            authed.is_some(),
+            "real client authenticated after stalled/garbage clients"
+        );
+
+        // 4. After hello, read timeout is cleared so an idle game stays connected past 60 ms.
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(
+            server.has_live_connection(),
+            "authed connection stays alive past hello timeout"
+        );
+        assert!(server.send(Command::Focus));
     }
 }
