@@ -4109,3 +4109,121 @@ fn searching_to_matched_notifies_only_when_unfocused() {
     poll(&mut rt);
     assert_eq!(rt.state.play.match_notifications, 1);
 }
+
+#[test]
+fn companion_updates_mark_poll_changed_while_unfocused() {
+    use std::io::Write;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    let (mut rt, _disc, _data) = with_port(Arc::new(tgg_mod::FakeNet::new()));
+    open_place(&mut rt, Place::Play);
+    // Drain initial startup jobs so idle polls return false.
+    for _ in 0..4 {
+        poll(&mut rt);
+    }
+    rt.update(|app, tx| crate::signin::actions::focused(app, false, tx));
+
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let waker_hits = wakes.clone();
+    let server = Arc::new(
+        crate::companion::Companion::start(Some(Arc::new(move || {
+            waker_hits.fetch_add(1, Ordering::Relaxed);
+        })))
+        .expect("start companion"),
+    );
+    let (_, env_val) = server.env_var();
+    let env_s = env_val.to_string_lossy();
+    let parts: Vec<&str> = env_s.split(':').collect();
+    let port: u16 = parts[1].parse().unwrap();
+    let token = parts[2].to_owned();
+
+    rt.update(|app, _| {
+        app.companion = Some(server.clone());
+    });
+
+    let mut client =
+        std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).expect("connect");
+    writeln!(
+        client,
+        "{{\"type\":\"hello\",\"v\":2,\"token\":\"{token}\",\"pid\":55,\"mod_set_id\":\"abc\",\"caps\":[\"match\",\"online\"]}}"
+    )
+    .unwrap();
+    writeln!(
+        client,
+        "{{\"type\":\"state\",\"topic\":\"match\",\"data\":{{\"stage\":\"melee/final-destination\",\"stage_name\":\"Final Destination\",\"stage_id\":32,\"match_kind\":\"stock\",\"timer_secs\":430,\"time_limit\":480,\"teams\":false,\"paused\":false,\"players\":[{{\"port\":1,\"kind\":\"human\",\"character\":\"melee/falco\",\"character_id\":20,\"costume\":0,\"stocks\":4,\"percent\":0,\"team\":0}}]}}}}"
+    )
+    .unwrap();
+
+    // Wait for companion reader to ingest the initial match state.
+    for _ in 0..40 {
+        if server
+            .snapshot()
+            .and_then(|s| s.match_state)
+            .is_some_and(|m| m.timer_secs == Some(430))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        wakes.load(Ordering::Relaxed) >= 1,
+        "companion must wake Rune"
+    );
+
+    let mut changed = false;
+    rt.update(|app, tx| {
+        changed = crate::jobs::poll(app, FRAME, tx);
+    });
+    assert!(
+        changed,
+        "initial companion match state must report changed=true to Rune even while unfocused"
+    );
+
+    // Subsequent idle poll with no new companion telemetry stays quiet.
+    let mut idle = true;
+    rt.update(|app, tx| {
+        idle = crate::jobs::poll(app, FRAME, tx);
+    });
+    assert!(
+        !idle,
+        "idle poll without new companion state must return false"
+    );
+
+    // Live match percent/timer update while unfocused must wake and report changed=true.
+    let wakes_before = wakes.load(Ordering::Relaxed);
+    writeln!(
+        client,
+        "{{\"type\":\"state\",\"topic\":\"match\",\"data\":{{\"stage\":\"melee/final-destination\",\"stage_name\":\"Final Destination\",\"stage_id\":32,\"match_kind\":\"stock\",\"timer_secs\":425,\"time_limit\":480,\"teams\":false,\"paused\":false,\"players\":[{{\"port\":1,\"kind\":\"human\",\"character\":\"melee/falco\",\"character_id\":20,\"costume\":0,\"stocks\":3,\"percent\":47,\"team\":0}}]}}}}"
+    )
+    .unwrap();
+    for _ in 0..40 {
+        if server
+            .snapshot()
+            .and_then(|s| s.match_state)
+            .is_some_and(|m| m.timer_secs == Some(425))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(wakes.load(Ordering::Relaxed) > wakes_before);
+
+    let mut updated = false;
+    rt.update(|app, tx| {
+        updated = crate::jobs::poll(app, FRAME, tx);
+    });
+    assert!(
+        updated,
+        "live match telemetry update must return changed=true so unfocused window repaints"
+    );
+    let m = rt
+        .state
+        .live_game()
+        .and_then(|s| s.match_state)
+        .expect("live match present");
+    assert_eq!(m.timer_secs, Some(425));
+    assert_eq!(m.players[0].percent, 47);
+    assert_eq!(m.players[0].stocks, 3);
+}

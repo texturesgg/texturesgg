@@ -216,18 +216,23 @@ pub fn poll(app: &mut crate::state::App, _: f64, tx: &mut rune::Tx) -> bool {
     }
     changed |= crate::editor::external::check(app, tx);
     // A sign-in under way asks the site whether it's confirmed, when due.
-    crate::signin::actions::tick(app);
-    // Play opens its queues and replays, and keeps its clock and the running
-    // game's log read while it shows.
-    crate::play::actions::tick(app, tx);
+    changed |= crate::signin::actions::tick(app);
+    // Play opens its queues and replays, and keeps its clock and live game
+    // telemetry fresh while a game is running.
+    changed |= crate::play::actions::tick(app, tx);
     // Debounced server-side search on Skins Browse.
-    crate::library::site::tick(app);
+    changed |= crate::library::site::tick(app);
     if let Some(picked) = app.stage.picked.take() {
         crate::editor::actions::select_picked(app, &picked, tx);
         changed = true;
     }
-    // An install reports progress by waking the window.
-    changed |= app.mods.work.is_some() || app.update.is_working();
+    // Background installs, mod fetches, and updates report progress by waking
+    // the window.
+    changed |= app.mods.work.is_some()
+        || app.sets.launching.is_some()
+        || app.replays.preparing.is_some()
+        || app.new_mod.fetching.is_some()
+        || app.update.is_working();
     for done in app.jobs.take() {
         changed |= match done {
             Done::States {
