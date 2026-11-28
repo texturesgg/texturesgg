@@ -63,6 +63,10 @@ pub struct App {
     pub window_width: f32,
     /// How tall the window is, as last laid out: toasts sit at its foot.
     pub window_height: f32,
+    /// Whether the app window currently has OS focus.
+    pub window_focused: bool,
+    /// Handle to the main window for requesting OS attention/focus.
+    pub window: Option<rune::AppHandle<App>>,
     /// Slippi's Dolphin, which plays the player's ISO.
     pub slippi: crate::slippi::Slippi,
     /// tgg-melee and its mods.
@@ -138,6 +142,8 @@ impl App {
             replays: Replays::default(),
             window_width: 0.0,
             window_height: 0.0,
+            window_focused: true,
+            window: None,
             jobs: Jobs::default(),
             link: None,
             port_before: None,

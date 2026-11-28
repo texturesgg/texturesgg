@@ -59,6 +59,12 @@ pub struct Play {
     /// Fox's), drawn live by the viewport. `None` until it's read, or when
     /// it can't be, and the picture shows instead.
     pub fighter: Option<crate::stage::Shown>,
+    /// Last observed companion online state, for edge-triggered notifications
+    /// (such as `Searching -> Matched` while unfocused).
+    pub last_online_state: Option<crate::companion::OnlineState>,
+    /// Deterministic count of background match-found notifications in tests.
+    #[cfg(test)]
+    pub match_notifications: u32,
 }
 
 /// The room code in what was typed in the join box: the code, or the code
@@ -97,28 +103,32 @@ pub fn matching(queues: &[Queue], gameplay: &[QueueMod]) -> Option<usize> {
     })
 }
 
-/// How many are searching, in the words the card and a row use.
-pub fn searching(count: u32) -> String {
-    match count {
-        0 => "nobody searching yet".to_owned(),
-        1 => "1 searching".to_owned(),
-        n => format!("{n} searching"),
+/// How many are searching or playing, in the words the card and a row use.
+pub fn queue_count(searching: u32, playing: u32) -> String {
+    match (searching, playing) {
+        (0, 0) => "nobody searching yet".to_owned(),
+        (1, 0) => "1 searching".to_owned(),
+        (s, 0) => format!("{s} searching"),
+        (0, p) => format!("{p} playing"),
+        (s, p) => format!("{s} searching · {p} playing"),
     }
 }
 
-/// The top bar's count, once the list is read: the players searching across
-/// every queue. (There is no playing count anywhere to show.)
-pub fn searching_now(count: u32) -> String {
-    match count {
-        0 => "nobody searching now".to_owned(),
-        1 => "1 searching now".to_owned(),
-        n => format!("{n} searching now"),
+/// The top bar's count, once the list is read: the players playing and
+/// searching across every queue.
+pub fn top_bar_count(searching: u32, playing: u32) -> String {
+    match (searching, playing) {
+        (0, 0) => "nobody searching now".to_owned(),
+        (1, 0) => "1 searching now".to_owned(),
+        (s, 0) => format!("{s} searching now"),
+        (0, p) => format!("{p} playing now"),
+        (s, p) => format!("{p} playing · {s} searching"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Queue, matching, searching, searching_now, typed_code};
+    use super::{Queue, matching, queue_count, top_bar_count, typed_code};
     use tgg_mod::sets::QueueMod;
 
     fn queue(kind: &str, label: &str, searching: u32, mods: &[(&str, &str)]) -> Queue {
@@ -126,6 +136,7 @@ mod tests {
             kind: kind.to_owned(),
             label: label.to_owned(),
             searching,
+            playing: 0,
             set: None,
             mods: mods
                 .iter()
@@ -198,11 +209,15 @@ mod tests {
 
     #[test]
     fn counts_read_as_a_player_reads_them() {
-        assert_eq!(searching(0), "nobody searching yet");
-        assert_eq!(searching(1), "1 searching");
-        assert_eq!(searching(14), "14 searching");
-        assert_eq!(searching_now(0), "nobody searching now");
-        assert_eq!(searching_now(1), "1 searching now");
-        assert_eq!(searching_now(14), "14 searching now");
+        assert_eq!(queue_count(0, 0), "nobody searching yet");
+        assert_eq!(queue_count(1, 0), "1 searching");
+        assert_eq!(queue_count(14, 0), "14 searching");
+        assert_eq!(queue_count(0, 6), "6 playing");
+        assert_eq!(queue_count(2, 6), "2 searching · 6 playing");
+        assert_eq!(top_bar_count(0, 0), "nobody searching now");
+        assert_eq!(top_bar_count(1, 0), "1 searching now");
+        assert_eq!(top_bar_count(14, 0), "14 searching now");
+        assert_eq!(top_bar_count(0, 8), "8 playing now");
+        assert_eq!(top_bar_count(3, 8), "8 playing · 3 searching");
     }
 }

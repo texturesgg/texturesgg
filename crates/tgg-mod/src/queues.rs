@@ -25,6 +25,9 @@ pub struct Queue {
     /// How many are searching in it now.
     #[serde(default)]
     pub searching: u32,
+    /// How many are playing in it now.
+    #[serde(default)]
+    pub playing: u32,
     /// The mods that have to match to meet here.
     #[serde(default)]
     pub mods: Vec<QueueMod>,

@@ -21,6 +21,7 @@ mod melee;
 mod mods;
 mod nav;
 mod newmod;
+mod notify;
 mod play;
 mod preferences;
 mod profile;
@@ -847,10 +848,13 @@ fn main() {
                 app
             })
             .compositor(stage::viewport::Viewport::default());
+        let handle = app.handle();
+        let window = handle.clone();
+        handle.update(move |app, _| app.window = Some(window));
         // Links a later launch passes on (Windows, Linux); not for Rune's
         // headless tooling, whose display isn't a real one.
         if !cfg!(target_os = "macos") && displays.iter().any(|display| display.id.is_some()) {
-            links::listen(app.handle());
+            links::listen(handle);
         }
         [rune::WindowSpec::from_app("main", app)]
     });
@@ -1283,6 +1287,7 @@ fn play_queue(
         kind: kind.to_owned(),
         label: label.to_owned(),
         searching,
+        playing: 0,
         mods,
         set: None,
     }

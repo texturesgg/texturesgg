@@ -4059,3 +4059,53 @@ fn companion_queue_join_and_replay_flows() {
         "missing replay cap must force relaunch for replay watch"
     );
 }
+
+#[test]
+fn searching_to_matched_notifies_only_when_unfocused() {
+    let (mut rt, _disc, _data) = with_port(std::sync::Arc::new(tgg_mod::FakeNet::new()));
+    open_place(&mut rt, Place::Play);
+
+    let set_online = |rt: &mut Runtime<App>, state: crate::companion::OnlineState| {
+        rt.update(|app, _| {
+            app.companion_override = Some(crate::companion::LiveState {
+                pid: 42,
+                mod_set_id: "abc".to_owned(),
+                caps: vec!["online".to_owned()],
+                activity: crate::companion::Activity::Menu,
+                replay_path: String::new(),
+                online: crate::companion::Online {
+                    state,
+                    players: if state == crate::companion::OnlineState::Matched {
+                        vec!["mango".to_owned()]
+                    } else {
+                        Vec::new()
+                    },
+                    ..Default::default()
+                },
+                match_state: None,
+                updated_at: Some(std::time::Instant::now()),
+            });
+        });
+    };
+
+    // 1. Focused window: Searching -> Matched does NOT trigger a background notification.
+    rt.update(|app, tx| crate::signin::actions::focused(app, true, tx));
+    set_online(&mut rt, crate::companion::OnlineState::Searching);
+    poll(&mut rt);
+    set_online(&mut rt, crate::companion::OnlineState::Matched);
+    poll(&mut rt);
+    assert_eq!(rt.state.play.match_notifications, 0);
+
+    // 2. Unfocused window (even while viewing another tab): Searching -> Matched notifies once.
+    open_place(&mut rt, Place::Mods);
+    rt.update(|app, tx| crate::signin::actions::focused(app, false, tx));
+    set_online(&mut rt, crate::companion::OnlineState::Searching);
+    poll(&mut rt);
+    set_online(&mut rt, crate::companion::OnlineState::Matched);
+    poll(&mut rt);
+    assert_eq!(rt.state.play.match_notifications, 1);
+
+    // Repeated frames in Matched do not re-fire.
+    poll(&mut rt);
+    assert_eq!(rt.state.play.match_notifications, 1);
+}

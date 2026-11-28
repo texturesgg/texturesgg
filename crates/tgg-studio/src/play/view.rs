@@ -6,7 +6,7 @@
 //! The set picker's menu and the friend sheet sit over the page.
 
 use super::actions;
-use super::{PendingAction, Queue, QueueMod, gameplay, matching, searching};
+use super::{PendingAction, Queue, QueueMod, gameplay, matching, queue_count};
 use crate::companion::{Activity, LiveMatch, LivePlayer, LiveState, Online, OnlineState, RoomInfo};
 use crate::jobs::renders::RenderKey;
 use crate::mods::Disc;
@@ -126,16 +126,16 @@ fn tile_head(name: &str, line: &str, p: &Palette) -> El {
         )
 }
 
-/// The top bar's end on Play: how many are searching, once the queues are
-/// read. (The brief asked for "N playing now"; the platform keeps no playing
-/// count anywhere, so this is what there is.)
+/// The top bar's end on Play: how many are playing and searching across every
+/// queue, once the queues are read.
 pub fn top_bar(app: &App, p: &Palette) -> Vec<El> {
     let Some(queues) = actions::queues_of(app) else {
         return Vec::new();
     };
-    let total: u32 = queues.iter().map(|queue| queue.searching).sum();
+    let searching: u32 = queues.iter().map(|queue| queue.searching).sum();
+    let playing: u32 = queues.iter().map(|queue| queue.playing).sum();
     vec![
-        label(super::searching_now(total))
+        label(super::top_bar_count(searching, playing))
             .font(text::SMALL)
             .color(p.muted),
     ]
@@ -482,7 +482,7 @@ fn explainer(app: &App, p: &Palette) -> Option<El> {
                 "Find a match pairs you only with players running these exact gameplay mods ({}).",
                 mod_names(app, &mods)
             );
-            let alone = queue.is_none_or(|queue| queue.searching == 0);
+            let alone = queue.is_none_or(|queue| queue.searching == 0 && queue.playing == 0);
             let standing = queues.is_some_and(|queues| queues.iter().any(Queue::standing));
             if alone && standing {
                 words.push_str(" An always-open queue below finds a game sooner.");
@@ -859,12 +859,19 @@ fn status(app: &App, p: &Palette) -> Option<El> {
     let queue = matching(queues, &gameplay(plan)).and_then(|index| queues.get(index));
     let words = match queue {
         Some(queue) if queue.standing() => {
-            format!("{} queue · {}", queue.label, searching(queue.searching))
+            format!(
+                "{} queue · {}",
+                queue.label,
+                queue_count(queue.searching, queue.playing)
+            )
         }
-        Some(queue) => format!("Its own queue · {}", searching(queue.searching)),
+        Some(queue) => format!(
+            "Its own queue · {}",
+            queue_count(queue.searching, queue.playing)
+        ),
         None => "Its own queue · nobody searching yet".to_owned(),
     };
-    let live = queue.is_some_and(|queue| queue.searching > 0);
+    let live = queue.is_some_and(|queue| queue.searching > 0 || queue.playing > 0);
     let dot = el()
         .size(LIVE_DOT, LIVE_DOT)
         .radius(LIVE_DOT / 2.0)
@@ -1025,7 +1032,7 @@ fn queue_row(app: &App, queue: &Queue, p: &Palette) -> El {
                 ),
         )
         .child(
-            label(searching(queue.searching))
+            label(queue_count(queue.searching, queue.playing))
                 .font(text::MONO_SMALL)
                 .color(p.faint),
         )

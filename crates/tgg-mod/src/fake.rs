@@ -182,6 +182,7 @@ impl FakeNet {
             kind: "standing".into(),
             label: "Competitive".into(),
             searching: 0,
+            playing: 0,
             mods,
             set: Some("competitive".into()),
         });
