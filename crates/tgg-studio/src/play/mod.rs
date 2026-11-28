@@ -62,6 +62,9 @@ pub struct Play {
     /// Last observed companion online state, for edge-triggered notifications
     /// (such as `Searching -> Matched` while unfocused).
     pub last_online_state: Option<crate::companion::OnlineState>,
+    /// Last displayed queue search timer in whole seconds, so the 1 Hz search
+    /// clock only marks a frame dirty when the visible second actually ticks.
+    pub last_search_secs: Option<u64>,
     /// Deterministic count of background match-found notifications in tests.
     #[cfg(test)]
     pub match_notifications: u32,

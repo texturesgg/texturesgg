@@ -323,12 +323,12 @@ pub fn load_more(app: &mut App) {
 
 /// Debounce search typing on Skins Browse: wait 300 ms after the last edit
 /// before sending a fresh `/api/packs` request.
-pub fn tick(app: &mut App) {
+pub fn tick(app: &mut App) -> bool {
     if app.nav.place != Place::Skins || app.melee.tab != Tab::Browse {
-        return;
+        return false;
     }
     if app.library_page.browse.generation == 0 {
-        return;
+        return false;
     }
     let current = app.melee.search.text.trim().to_owned();
     let browse = &mut app.library_page.browse;
@@ -352,7 +352,9 @@ pub fn tick(app: &mut App) {
     {
         app.library_page.browse.search_due = None;
         query(app);
+        return true;
     }
+    false
 }
 
 fn load_targets(app: &mut App) {

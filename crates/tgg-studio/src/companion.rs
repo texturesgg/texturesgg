@@ -289,6 +289,7 @@ pub struct Companion {
     port: u16,
     token: String,
     stopped: Arc<AtomicBool>,
+    dirty: Arc<AtomicBool>,
     next_id: AtomicU32,
     writer: Arc<Mutex<Option<TcpStream>>>,
     state: Arc<Mutex<Option<LiveState>>>,
@@ -308,6 +309,7 @@ impl Companion {
             .port();
         let token = make_token();
         let stopped = Arc::new(AtomicBool::new(false));
+        let dirty = Arc::new(AtomicBool::new(false));
         let writer: Arc<Mutex<Option<TcpStream>>> = Arc::new(Mutex::new(None));
         let state: Arc<Mutex<Option<LiveState>>> = Arc::new(Mutex::new(None));
         let error_acks: Arc<Mutex<VecDeque<Ack>>> = Arc::new(Mutex::new(VecDeque::new()));
@@ -315,6 +317,7 @@ impl Companion {
         let restarting_until: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
 
         let t_stopped = stopped.clone();
+        let t_dirty = dirty.clone();
         let t_token = token.clone();
         let t_writer = writer.clone();
         let t_state = state.clone();
@@ -333,6 +336,7 @@ impl Companion {
                         stream,
                         &t_token,
                         &t_stopped,
+                        &t_dirty,
                         &t_writer,
                         &t_state,
                         &t_acks,
@@ -348,6 +352,7 @@ impl Companion {
             port,
             token,
             stopped,
+            dirty,
             next_id: AtomicU32::new(1),
             writer,
             state,
@@ -377,11 +382,19 @@ impl Companion {
             *guard = None;
             if let Ok(mut s) = self.state.lock()
                 && self.writer.lock().ok().is_none_or(|w| w.is_none())
+                && s.take().is_some()
             {
-                *s = None;
+                self.dirty.store(true, Ordering::Release);
             }
         }
         false
+    }
+
+    /// Returns true once after any state, event, error ack, or connection
+    /// change arrived from `tgg-melee` since the last poll.
+    pub fn take_dirty(&self) -> bool {
+        let _ = self.is_restarting();
+        self.dirty.swap(false, Ordering::AcqRel)
     }
 
     /// True if a `tgg-melee` process is currently connected or mid-restart handoff.
@@ -622,11 +635,19 @@ fn push_bounded<T>(queue: &mut VecDeque<T>, item: T) {
     queue.push_back(item);
 }
 
+fn mark_dirty(dirty: &AtomicBool, waker: Option<&(dyn Fn() + Send + Sync)>) {
+    dirty.store(true, Ordering::Release);
+    if let Some(wake) = waker {
+        wake();
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_client(
     stream: TcpStream,
     expected_token: &str,
     stopped: &AtomicBool,
+    dirty: &AtomicBool,
     writer: &Mutex<Option<TcpStream>>,
     state: &Mutex<Option<LiveState>>,
     error_acks: &Mutex<VecDeque<Ack>>,
@@ -678,9 +699,7 @@ fn handle_client(
                         updated_at: Some(Instant::now()),
                     });
                 }
-                if let Some(wake) = waker {
-                    wake();
-                }
+                mark_dirty(dirty, waker);
             } else {
                 break;
             }
@@ -698,9 +717,7 @@ fn handle_client(
                     live.online.state = OnlineState::GettingMods;
                     live.match_state = None;
                 }
-                if let Some(wake) = waker {
-                    wake();
-                }
+                mark_dirty(dirty, waker);
                 break;
             }
             "state" => {
@@ -750,8 +767,8 @@ fn handle_client(
                         _ => {}
                     }
                 }
-                if changed && let Some(wake) = waker {
-                    wake();
+                if changed {
+                    mark_dirty(dirty, waker);
                 }
             }
             "event" => {
@@ -781,9 +798,7 @@ fn handle_client(
                     if let Ok(mut q) = events.lock() {
                         push_bounded(&mut q, ev);
                     }
-                    if let Some(wake) = waker {
-                        wake();
-                    }
+                    mark_dirty(dirty, waker);
                 }
             }
             "ack" if !msg.ok => {
@@ -797,9 +812,7 @@ fn handle_client(
                         },
                     );
                 }
-                if let Some(wake) = waker {
-                    wake();
-                }
+                mark_dirty(dirty, waker);
             }
             _ => {}
         }
@@ -823,9 +836,7 @@ fn handle_client(
         } else if let Ok(mut s) = state.lock() {
             *s = None;
         }
-        if let Some(wake) = waker {
-            wake();
-        }
+        mark_dirty(dirty, waker);
     }
 }
 

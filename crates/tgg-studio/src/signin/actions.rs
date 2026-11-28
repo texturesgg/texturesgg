@@ -90,23 +90,23 @@ fn follow_saved(app: &mut App) -> bool {
 }
 
 /// Before each frame: ask whether the code's confirmed, when it's time.
-pub fn tick(app: &mut App) {
+pub fn tick(app: &mut App) -> bool {
     let Some(login) = &mut app.signin.login else {
-        return;
+        return false;
     };
     let due = login.next.is_some_and(|next| Instant::now() >= next);
     if !due || login.polling {
-        return;
+        return false;
     }
     // Signed in meanwhile with the `tgg` command: that's the sign-in.
     if follow_saved(app) {
-        return;
+        return true;
     }
     let Some(login) = &mut app.signin.login else {
-        return;
+        return false;
     };
     let Some(device) = login.device.clone() else {
-        return;
+        return false;
     };
     login.polling = true;
     login.next = None;
@@ -114,6 +114,7 @@ pub fn tick(app: &mut App) {
     app.jobs.spawn("sign in", move || {
         Job::SignIn(Box::new(Done::Polled(site.poll_device_login(&device))))
     });
+    true
 }
 
 /// A job finished. True: what shows changed.

@@ -56,8 +56,13 @@ pub fn done(app: &mut App, done: Done) -> bool {
 /// Before each frame, while Play shows: open it the first time, keep the
 /// card's fighter asked for, surface any refused companion command, dispatch
 /// any queued post-leave action once back in menus, and keep the live queue
-/// timer ticking while actually searching.
-pub fn tick(app: &mut App, tx: &mut rune::Tx) {
+/// timer ticking while actually searching. Returns true when anything shown
+/// may have changed.
+pub fn tick(app: &mut App, tx: &mut rune::Tx) -> bool {
+    let mut changed = app
+        .companion
+        .as_deref()
+        .is_some_and(crate::companion::Companion::take_dirty);
     if let Some(ack) = app
         .companion
         .as_deref()
@@ -73,6 +78,7 @@ pub fn tick(app: &mut App, tx: &mut rune::Tx) {
             _ => "Couldn't complete that action in the running game.".to_owned(),
         };
         app.tell(msg, true);
+        changed = true;
     }
     if let Some(events) = app
         .companion
@@ -93,6 +99,7 @@ pub fn tick(app: &mut App, tx: &mut rune::Tx) {
         if refresh_replays && app.replays.scanned {
             app.play.hero = None;
             crate::replays::actions::scan(app);
+            changed = true;
         }
     }
     if let Some(live) = app.live_game()
@@ -103,6 +110,7 @@ pub fn tick(app: &mut App, tx: &mut rune::Tx) {
     {
         app.play.after_leave = None;
         dispatch_in_menus(app, action);
+        changed = true;
     }
     let current_online = app.live_game().map(|live| live.online.state);
     if app.play.last_online_state == Some(OnlineState::Searching)
@@ -124,13 +132,21 @@ pub fn tick(app: &mut App, tx: &mut rune::Tx) {
         }
     }
     app.play.last_online_state = current_online;
+    let restarting = app
+        .companion
+        .as_deref()
+        .is_some_and(crate::companion::Companion::is_restarting);
     if app.nav.place != Place::Play {
-        return;
+        if restarting {
+            tx.wake_after(CLOCK_TICK);
+        }
+        return changed;
     }
     if !app.play.opened {
         opened(app);
+        changed = true;
     }
-    hero(app);
+    changed |= hero(app);
     if let Some(live) = app.live_game()
         && let Some(live_match) = live.match_state.as_ref()
         && let Some(iso) = app
@@ -146,16 +162,18 @@ pub fn tick(app: &mut App, tx: &mut rune::Tx) {
             }
         }
     }
-    let wake = app
+    let search_secs = app
         .live_game()
-        .is_some_and(|live| live.online.state == OnlineState::Searching)
-        || app
-            .companion
-            .as_deref()
-            .is_some_and(crate::companion::Companion::is_restarting);
-    if wake {
+        .filter(|live| live.online.state == OnlineState::Searching)
+        .map(|live| live.search_secs());
+    if search_secs != app.play.last_search_secs {
+        app.play.last_search_secs = search_secs;
+        changed = true;
+    }
+    if search_secs.is_some() || restarting {
         tx.wake_after(CLOCK_TICK);
     }
+    changed
 }
 
 fn sorted_queue_mods(mods: &[QueueMod]) -> Vec<QueueMod> {
@@ -556,16 +574,17 @@ pub fn choose(app: &mut App, key: &str) {
 
 /// The card's fighter: the one the player had in their latest match, else
 /// Fox's first costume. Asks for its picture once, and again when it moves.
-pub fn hero(app: &mut App) {
+/// Returns true when the hero slot changed.
+pub fn hero(app: &mut App) -> bool {
     if app.play.hero.is_some() || !app.replays.scanned {
-        return;
+        return false;
     }
     let Some(iso) = app
         .game
         .as_ref()
         .map(|references| references.game().path().to_owned())
     else {
-        return;
+        return false;
     };
     let slot = latest_fighter(app).or_else(|| fox_slot(app));
     app.play.hero = slot;
@@ -573,6 +592,7 @@ pub fn hero(app: &mut App) {
         app.renders.request_fighter(&iso, slot);
     }
     stand(app);
+    slot.is_some()
 }
 
 /// Put the hero's fighter (Fox's, before it's known) in 3D on Play, unless
