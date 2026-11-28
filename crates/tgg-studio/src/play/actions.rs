@@ -104,6 +104,26 @@ pub fn tick(app: &mut App, tx: &mut rune::Tx) {
         app.play.after_leave = None;
         dispatch_in_menus(app, action);
     }
+    let current_online = app.live_game().map(|live| live.online.state);
+    if app.play.last_online_state == Some(OnlineState::Searching)
+        && current_online == Some(OnlineState::Matched)
+        && !app.window_focused
+    {
+        let opponent = app
+            .live_game()
+            .and_then(|live| live.online.players.into_iter().next());
+        if let Some(window) = &app.window {
+            window.focus();
+        }
+        #[cfg(test)]
+        {
+            app.play.match_notifications += 1;
+        }
+        if app.persist {
+            crate::notify::match_found(opponent.as_deref());
+        }
+    }
+    app.play.last_online_state = current_online;
     if app.nav.place != Place::Play {
         return;
     }

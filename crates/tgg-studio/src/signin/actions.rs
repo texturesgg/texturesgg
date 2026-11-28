@@ -65,6 +65,7 @@ pub fn copy_code(app: &mut App, tx: &mut Tx) {
 /// `tgg` command meanwhile. Only the saved sign-in on disk is read; the
 /// site is asked only when it changed.
 pub fn focused(app: &mut App, focused: bool, _: &mut Tx) {
+    app.window_focused = focused;
     if focused {
         follow_saved(app);
     }
