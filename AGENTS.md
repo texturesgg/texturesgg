@@ -1,46 +1,31 @@
 # AGENTS.md
 
-Rules for agents working in this repository. The workspace guide in
-`~/dev/AGENTS.md` applies too; this file overrides it where they differ.
+Rules for agents working in this repository.
 
 This repository is `texturesgg/texturesgg` (public): the Melee DAT crates, the
 `tgg` command line, and the desktop app tgg-studio. The "Platform overview"
-section covers every textures.gg repository; `site` and `tgg-melee` point here
-for it.
+section covers every textures.gg repository; `site`, `tgg-melee`, and `mods`
+point here for it.
 
 ## Platform overview
 
-### Repositories and folders
+### Repositories
 
-Everything lives under `~/dev/texturesgg`. That folder is not a git repository:
-run git, cargo, pnpm and `direnv exec .` from inside one of the repositories.
+The textures.gg repositories are separate git repositories; run git, cargo,
+pnpm and `direnv exec .` from inside the repository you are changing.
 
 | Path | Remote | What |
 | --- | --- | --- |
 | `core/` | `texturesgg/texturesgg` (public) | Rust crates, `tgg` CLI, tgg-studio |
 | `site/` | `texturesgg/site` (public) | textures.gg on Cloudflare, the mod registry, the meet Worker |
-| `tgg-melee/` | `texturesgg/tgg-melee` (private) | the native Melee port with the mod runtime built in |
+| `tgg-melee/` | `texturesgg/tgg-melee` (public) | the native Melee port with the mod runtime built in |
 | `mods/` | `texturesgg/mods` (public) | official mods, one folder per mod |
-| `external/` | none | reference clones: `melee` (decomp), `slippi-ssbm-asm`, `aurora`, `melee-unlocked`, `melee-party`, `zeron` and others |
-| `tgg-melee-goals/` | local git | current launch, handoff, and active design docs (archived docs in git history) |
-| `slp-corpus/` | none | Slippi replays for the port's replay checks |
-
-- Read the decomp in `external/melee` or Slippi's codes in
-  `external/slippi-ssbm-asm` before guessing how the game behaves. Clone new
-  long-lived references into `external/`, not a scratch folder.
-- `tgg-melee-goals/launch-plan.md` is the shared launch state; active docs
-  (`HANDOFF.md`, `copy-pass.md`, `competition-promo.md`, `public-audit.md`,
-  `threat-model.md`, `matchmaking.md`, `sets-model.md`, `player-counts.md`)
-  sit beside it. Read the relevant one before changing that area, and record
-  new decisions there.
-- The clean Melee disc on this machine is
-  `~/Games/Slippi/Super Smash Bros. Melee (USA) (En,Ja) (Rev 2).iso`.
 
 ### What the platform is
 
 - textures.gg is a real site with real users (skin downloads every day). The
-  project exists to build good tech and run a complete agentic delivery loop,
-  not to chase growth. Frame suggestions around technical merit.
+  project exists to build good tech, not to chase growth. Frame suggestions
+  around technical merit.
 - It is free and open source. The only money is for creators (Ko-fi or
   Patreon links on their pages). Don't propose donation asks, paid tiers, or
   charging makers for builds. When costs come up, prefer cutting churn (scripts
@@ -48,9 +33,6 @@ run git, cargo, pnpm and `direnv exec .` from inside one of the repositories.
 - The pieces: tgg-melee (the port), mods built against its SDK, the registry
   on the site (publish, review, build, serve), the `tgg` CLI, and tgg-studio
   (the player's app: play, mods, sets, skins, replays).
-- Launch target is 2026-12-01. tgg-studio, code mods and the site's `code-mods`
-  flag launch together. Don't ship one early, and don't add an in-app flag for
-  code mods.
 
 ### Identity and licensing
 
@@ -59,7 +41,7 @@ run git, cargo, pnpm and `direnv exec .` from inside one of the repositories.
   notices, metadata, footers and legal pages. Never publish the owner's
   personal email.
 - Code is GPL-3.0-or-later, including the official mods.
-- Never mention Nucleus or other competing tools in tracked files.
+- Don't mention competing tools in tracked files.
 - Report and contact address: `contact@textures.gg`; security reports go to
   `security@textures.gg`.
 
@@ -150,29 +132,13 @@ run git, cargo, pnpm and `direnv exec .` from inside one of the repositories.
 - Make things friendly by making them easy, not by adding explanatory text.
   Keep dialogs terse and UI strings whole (no concatenated fragments) so they
   can be localized later.
-- Player-facing copy sounds like the owner: plain, casual, low-key, normal
-  capitalization. `tgg-melee-goals/copy-pass.md` holds the approved rules and
-  samples. Errors are two short sentences; no colons or semicolons inside
-  sentences; say "you", "download". Say literally what a thing does; no
-  scene-setting ("Just you on the stage").
+- Player-facing copy is plain, casual, low-key, with normal capitalization.
+  Errors are two short sentences; no colons or semicolons inside sentences; say
+  "you", "download". Say literally what a thing does; no scene-setting ("Just
+  you on the stage").
 - tgg-studio serves two games: the player's own ISO (skins, played in Slippi)
   and tgg-melee (mods, replays, online). Every page and action makes clear
   which game it is about.
-
-### Machines
-
-- Mac mini (M4, macOS beta): `tailscale ssh saavy@saavys-mac-mini`, fish
-  shell (wrap commands in `bash -lc '...'`). No Nix; Homebrew toolchain. Use
-  it for manual Mac checks. It is never a CI or registry builder.
-- MacBook Pro: `tailscale ssh jayson@jaysons-macbook-pro`. The owner's
-  machine: use it only when offered, and touch nothing outside
-  `~/dev/saavylab`. In its fish shell, source
-  `/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh` before
-  `direnv exec . CMD`.
-- Windows 11 VM on this PC: `~/vms/windows-11.conf` (quickemu), ssh on host
-  port 22220 as `Quickemu`. It has the VC++ runtime, CMake, Ninja, GCC, Git and
-  a scheduled task `tggjob` for running in the desktop session. Use it for
-  real-Windows checks instead of saying there is no Windows machine.
 
 ## This repository
 
@@ -239,11 +205,10 @@ cargo build --release -p tgg-cli          # the tgg binary, in target/release/tg
   lavapipe and only compare on that adapter.
 - When counting test failures, count result lines (`grep "^test result" |
   grep -vc " 0 failed"`) rather than reading a truncated list.
-- If tgg-studio finds no GPU adapter on the NixOS desktop, run with
+- If tgg-studio finds no GPU adapter on NixOS, run with
   `VK_LOADER_DEBUG=error,driver`. A `GLIBC_x.yy not found` from the Mesa
-  driver means this flake's nixpkgs is older than the system's
-  (`~/nixos-desktop`): update the lock to match. Judge by the loader log, not
-  by the process staying up.
+  driver means this flake's nixpkgs is older than the host system's: update the
+  lock to match. Judge by the loader log, not by the process staying up.
 
 ### Melee facts that shape features
 
