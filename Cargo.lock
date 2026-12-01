@@ -3996,7 +3996,7 @@ dependencies = [
 
 [[package]]
 name = "tgg-studio"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "dat-edit",
  "dat-parser",
