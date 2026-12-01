@@ -16,6 +16,11 @@ impl Site {
         Ok(Self(tgg_account::Site::new(api, USER_AGENT).map_err(cli)?))
     }
 
+    /// The API's base URL, without a trailing `/`.
+    pub fn api(&self) -> &str {
+        self.0.api()
+    }
+
     /// Check the saved sign-in still works, so a command that acts as the
     /// user can say so instead of failing on whatever it asks for first.
     pub fn signed_in(&self) -> Result<&Self> {

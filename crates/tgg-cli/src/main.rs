@@ -17,6 +17,7 @@ mod publish;
 mod releases;
 mod scaffold;
 mod sdks;
+mod self_update;
 mod sets;
 mod signals;
 mod skins;
@@ -98,11 +99,21 @@ enum Command {
     /// Settings, like your disc image.
     #[command(subcommand)]
     Config(config::ConfigCommand),
+    /// Update the `tgg` CLI to the latest release.
+    Update {
+        /// Check whether a newer version is available without installing it.
+        #[arg(long)]
+        check: bool,
+        /// Install a specific version instead of the latest (e.g. 1.0.2).
+        #[arg(long)]
+        version: Option<String>,
+    },
 }
 
 /// Errors print as their message (and causes, but for tgg-mod's), never a
 /// backtrace, whatever `RUST_BACKTRACE` says; `TGG_BACKTRACE=1` adds it.
 fn main() -> std::process::ExitCode {
+    self_update::cleanup_old_binary();
     ui::init();
     match run(Cli::parse()) {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -139,5 +150,6 @@ fn run(cli: Cli) -> Result<()> {
         Command::Config(command) => config::run(command),
         Command::Doctor { cc } => doctor::run(&cc.resolve()),
         Command::Docs { page } => docs::run(page.as_deref()),
+        Command::Update { check, version } => self_update::run(check, version.as_deref()),
     }
 }

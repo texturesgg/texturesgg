@@ -3,6 +3,7 @@
 
 use crate::account::Site;
 use crate::build::{self, Options, mod_source, read_manifest};
+use crate::ui;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::json;
@@ -92,6 +93,24 @@ pub fn check(dir: &Path, build: Option<&Options>) -> Result<Manifest> {
     Ok(manifest)
 }
 
+/// Fallback web URL for a mod's page when the API's push-token response
+/// doesn't include one yet.
+fn mod_page_url(api: &str, id: &str) -> String {
+    let base = api.trim_end_matches('/');
+    let site = if let Some(rest) = base.strip_prefix("https://api.") {
+        format!("https://{rest}")
+    } else if let Some(rest) = base.strip_prefix("https://api-") {
+        format!("https://{rest}")
+    } else if let Some(rest) = base.strip_prefix("http://api.") {
+        format!("http://{rest}")
+    } else if base.starts_with("http://localhost:") || base.starts_with("http://127.0.0.1:") {
+        "http://localhost:5174".to_owned()
+    } else {
+        "https://textures.gg".to_owned()
+    };
+    format!("{site}/games/melee/mods/{id}")
+}
+
 /// Tag `v<version>` at HEAD (or reuse that tag if it is already there) and
 /// push HEAD and the tag, creating the mod on textures.gg first if it isn't
 /// there yet. The registry builds every tag pushed to it. `manifest` is
@@ -101,6 +120,8 @@ pub fn publish(site: &Site, dir: &Path, manifest: &Manifest) -> Result<()> {
     struct PushAccess {
         remote: String,
         token: String,
+        #[serde(default)]
+        url: Option<String>,
     }
     let head = git(dir, &["rev-parse", "HEAD"])?;
     if !site.exists(&format!("/api/code-mods/{}", manifest.id))? {
@@ -130,6 +151,10 @@ pub fn publish(site: &Site, dir: &Path, manifest: &Manifest) -> Result<()> {
         &json!({}),
     )?;
     let (remote, token) = (access.remote, access.token);
+    let page_url = access
+        .url
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| mod_page_url(site.api(), manifest.id.as_str()));
     // The token goes through git's environment, not its command line.
     let status = std::process::Command::new("git")
         .arg("-C")
@@ -150,9 +175,12 @@ pub fn publish(site: &Site, dir: &Path, manifest: &Manifest) -> Result<()> {
         .context("running git")?;
     ensure!(status.success(), "git push failed");
     println!(
-        "Pushed {} {}. It builds in a few seconds, and its page on textures.gg shows the result.",
-        manifest.id, manifest.version
+        "\n{} {} {} — checks and review are starting now.",
+        ui::green("Published"),
+        manifest.id,
+        ui::ver(&manifest.version)
     );
+    println!("View your mod: {}", ui::path(&page_url));
     Ok(())
 }
 
@@ -237,5 +265,21 @@ mod tests {
         let dir = repo(&[("manifest.json", SCRIPT_MANIFEST)]);
         let error = check(dir.path(), None).expect_err("refused");
         assert!(format!("{error:#}").contains("scripts/"), "{error:#}");
+    }
+
+    #[test]
+    fn derives_mod_page_url_from_api_origin() {
+        assert_eq!(
+            mod_page_url("https://api.textures.gg", "me.my-mod"),
+            "https://textures.gg/games/melee/mods/me.my-mod"
+        );
+        assert_eq!(
+            mod_page_url("https://api-preview.textures.gg/", "me.my-mod"),
+            "https://preview.textures.gg/games/melee/mods/me.my-mod"
+        );
+        assert_eq!(
+            mod_page_url("http://localhost:8787", "me.my-mod"),
+            "http://localhost:5174/games/melee/mods/me.my-mod"
+        );
     }
 }
