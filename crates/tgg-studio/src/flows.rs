@@ -4227,3 +4227,61 @@ fn companion_updates_mark_poll_changed_while_unfocused() {
     assert_eq!(m.players[0].percent, 47);
     assert_eq!(m.players[0].stocks, 3);
 }
+
+#[test]
+fn game_ended_rescans_replays_and_queues_in_flight_rescan() {
+    let replays = tempfile::tempdir().expect("temp");
+    let (mut rt, _disc, _data) = with_port(std::sync::Arc::new(tgg_mod::FakeNet::new()));
+    rt.update(|app, _| {
+        app.replays.folders = vec![("tgg-melee".into(), replays.path().to_owned())];
+    });
+    open_place(&mut rt, Place::Play);
+    jobs_until(&mut rt, |app| {
+        app.replays.scanned && !app.replays.scanning && !app.replays.refreshing
+    });
+    assert!(rt.state.replays.items.is_empty());
+
+    // A replay written on game exit (no prior replay_saved companion event) must
+    // appear in Play's "Your last matches" once Done::GameEnded runs.
+    let saved = tgg_replay_in(replays.path());
+    rt.update(|app, _| {
+        app.play.hero = crate::play::actions::fox_slot(app);
+        crate::mods::actions::done(app, crate::mods::Done::GameEnded(Ok(())));
+    });
+    assert!(
+        rt.state.play.hero.is_none(),
+        "GameEnded must reset Play hero so it picks up the newly saved match"
+    );
+    jobs_until(&mut rt, |app| {
+        !app.replays.scanning && !app.replays.refreshing && !app.replays.items.is_empty()
+    });
+    assert_eq!(rt.state.replays.items[0].path, saved);
+    rt.frame(FRAME);
+    assert!(
+        rt.find("play/matches").is_some(),
+        "Play tab must show 'Your last matches' after GameEnded rescans replays"
+    );
+
+    // Requesting a scan while one is already in flight must queue a follow-up scan
+    // rather than silently dropping it.
+    rt.update(|app, _| {
+        app.replays.scanning = true;
+        app.replays.scan_again = false;
+        crate::replays::actions::scan(app);
+    });
+    assert!(
+        rt.state.replays.scan_again,
+        "scan() during an active scan must queue scan_again"
+    );
+    rt.update(|app, _| {
+        crate::replays::actions::done(app, crate::replays::Done::Scanned(Vec::new()));
+    });
+    assert!(
+        rt.state.replays.scanning && !rt.state.replays.scan_again,
+        "Done::Scanned must immediately kick off the queued follow-up scan"
+    );
+    jobs_until(&mut rt, |app| {
+        !app.replays.scanning && !app.replays.refreshing
+    });
+    assert_eq!(rt.state.replays.items[0].path, saved);
+}
