@@ -42,11 +42,27 @@ fn create(site: &Site, manifest: &Manifest) -> Result<()> {
     Ok(())
 }
 
+/// Check `dir` has source to publish: `scripts/` for a script mod, or
+/// C sources / `files/` / `assets/` otherwise.
+fn check_source(manifest: &Manifest, dir: &Path) -> Result<()> {
+    if manifest.script {
+        ensure!(
+            !tgg_mod::files::read_dir(dir, "scripts")?.is_empty(),
+            "{} is a script mod with no files under scripts/",
+            dir.display()
+        );
+        Ok(())
+    } else {
+        mod_source(dir)?;
+        Ok(())
+    }
+}
+
 /// `tgg mod register`: create the mod on textures.gg without publishing a
 /// version.
 pub fn register(site: &Site, dir: &Path) -> Result<()> {
     let manifest = read_manifest(dir)?;
-    mod_source(dir)?;
+    check_source(&manifest, dir)?;
     create(site, &manifest)
 }
 
@@ -57,7 +73,7 @@ pub fn register(site: &Site, dir: &Path) -> Result<()> {
 /// author's daily builds there. Returns its manifest.
 pub fn check(dir: &Path, build: Option<&Options>) -> Result<Manifest> {
     let manifest = read_manifest(dir)?;
-    mod_source(dir)?;
+    check_source(&manifest, dir)?;
     ensure!(
         git(dir, &["rev-parse", "--git-dir"]).is_ok(),
         "{} isn't a git repo. textures.gg builds from your commits, so run git init and commit first",
@@ -200,5 +216,26 @@ mod tests {
             debug: false,
         };
         check(dir.path(), Some(&options)).expect("packs");
+    }
+
+    const SCRIPT_MANIFEST: &str =
+        r#"{"api":"tgg-melee/1","id":"me.script","name":"Script","version":"1.0.0","script":true}"#;
+
+    #[test]
+    fn a_script_mod_passes_publish_check() {
+        let dir = repo(&[
+            ("manifest.json", SCRIPT_MANIFEST),
+            ("scripts/view.luau", "local tgg = require(\"@tgg\")\n"),
+        ]);
+        let manifest = check(dir.path(), None).expect("script mod passes check");
+        assert!(manifest.script);
+        assert_eq!(manifest.version.to_string(), "1.0.0");
+    }
+
+    #[test]
+    fn a_script_mod_without_scripts_is_refused() {
+        let dir = repo(&[("manifest.json", SCRIPT_MANIFEST)]);
+        let error = check(dir.path(), None).expect_err("refused");
+        assert!(format!("{error:#}").contains("scripts/"), "{error:#}");
     }
 }
