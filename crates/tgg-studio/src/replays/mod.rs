@@ -31,6 +31,8 @@ pub struct Replays {
     pub folders: Vec<(String, PathBuf)>,
     pub items: Vec<Item>,
     pub scanning: bool,
+    /// A new replay arrived while scanning: scan again once done.
+    pub scan_again: bool,
     /// The replays have been read once this session.
     pub scanned: bool,
     /// textures.gg's Slippi mapping, as last fetched or kept.

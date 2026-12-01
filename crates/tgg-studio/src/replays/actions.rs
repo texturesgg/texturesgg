@@ -50,8 +50,10 @@ pub fn opened(app: &mut App) {
 /// once read.
 pub fn scan(app: &mut App) {
     if app.replays.scanning {
+        app.replays.scan_again = true;
         return;
     }
+    app.replays.scan_again = false;
     app.replays.scanning = true;
     let folders = app.replays.folders.clone();
     let mapping = app.replays.mapping.clone();
@@ -180,8 +182,16 @@ pub fn done(app: &mut App, done: Done) -> bool {
                     plan: None,
                 })
                 .collect();
-            refresh(app);
+            if app.replays.refreshing {
+                app.replays.planned = false;
+                app.replays.plan_again = true;
+            } else {
+                refresh(app);
+            }
             request_renders(app);
+            if std::mem::take(&mut app.replays.scan_again) {
+                scan(app);
+            }
         }
         Done::Refreshed { mapping, plans } => {
             app.replays.refreshing = false;
@@ -195,7 +205,7 @@ pub fn done(app: &mut App, done: Done) -> bool {
                     item.plan = Some(plan);
                 }
             }
-            if !app.replays.planned && showing(app) {
+            if !app.replays.planned && (showing(app) || app.nav.place == crate::nav::Place::Play) {
                 refresh(app);
             }
         }

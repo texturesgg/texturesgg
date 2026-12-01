@@ -800,6 +800,13 @@ pub fn done(app: &mut App, done: Done) -> bool {
             app.companion = None;
             app.play.confirm = None;
             app.play.after_leave = None;
+            // Replays saved on quit (or right before companion disconnected)
+            // may not have delivered a `replay_saved` event in time; rescan so
+            // Play's "Your last matches" and Replays stay current.
+            if app.replays.scanned {
+                app.play.hero = None;
+                crate::replays::actions::scan(app);
+            }
             // A profile game's folder goes once nothing runs on it.
             if let Err(error) = tgg_mod::finish_profile(&app.data.tgg) {
                 tgg_app::log(&format!("finishing profile games: {error}"));
