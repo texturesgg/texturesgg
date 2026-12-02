@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "dat-parser"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gx-texture",
  "tgg-hsd",
@@ -1610,7 +1610,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hsd-render"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "dat-parser",
@@ -2152,7 +2152,7 @@ dependencies = [
 
 [[package]]
 name = "melee-dat"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dat-parser",
  "gc-iso",
