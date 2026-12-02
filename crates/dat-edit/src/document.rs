@@ -28,8 +28,8 @@ use dat_parser::raw::header::DATA_SECTION_OFFSET;
 use dat_parser::{DatFile, DatParseError};
 use gx_texture::{PaletteFormat, TexelRect, TextureFormat};
 use std::collections::{BTreeMap, HashSet, VecDeque};
-use tgg_hsd::hsd::edit::{EditError, replace_image};
-use tgg_hsd::raw::graph::{BlockGraph, BlockId, SerializeError};
+use tgg_hsd::hsd::edit::{EditError, ImagePalette, replace_images};
+use tgg_hsd::raw::graph::{BlockGraph, SerializeError};
 use thiserror::Error;
 
 /// A texture's position in [`TextureDocument::textures`].
@@ -749,41 +749,23 @@ impl TextureDocument {
             })?;
 
         let mut graph = BlockGraph::from_dat(&self.dat)?;
-        let mut palette_outcome = None;
-        let texel_block = if entry.format.palette_entries().is_some() {
+        let image_offsets: Vec<u32> = descriptors.iter().map(|id| id.image.0).collect();
+        let locked_colors;
+        let (palette, locked_outcome) = if entry.format.palette_entries().is_some() {
             match self.rebuildable_palette(texture) {
                 Ok(tlut_id) => {
                     let tlut =
                         TlutDesc::parse(&self.dat, tlut_id.0).map_err(TexturePatchError::from)?;
                     let pal_fmt =
                         PaletteFormat::try_from(tlut.format).map_err(TexturePatchError::from)?;
-                    let blk = replace_image(
-                        &mut graph,
-                        first.image.0,
-                        rgba,
-                        width,
-                        height,
-                        entry.format,
-                        Some((tlut_id.0, pal_fmt)),
-                    )?;
-                    let built_colors = usize::from(
-                        TlutDesc::parse(&self.dat, tlut_id.0).map_or(0, |t| t.color_count),
-                    );
-                    let _ = built_colors;
-                    // Read the new color count written into the rebuilt TLUT descriptor.
-                    let colors = graph
-                        .locate_original_offset(tlut_id.0)
-                        .and_then(|(b, off)| {
-                            let bytes = &graph.block(b)?.bytes;
-                            let base = off as usize;
-                            Some(usize::from(u16::from_be_bytes([
-                                bytes[base + 0x0C],
-                                bytes[base + 0x0D],
-                            ])))
-                        })
-                        .unwrap_or(0);
-                    palette_outcome = Some(PaletteOutcome::Rebuilt { colors });
-                    blk
+                    (
+                        ImagePalette::Rebuild {
+                            tlut_desc_offset: tlut_id.0,
+                            format: pal_fmt,
+                            max_colors: None,
+                        },
+                        None,
+                    )
                 }
                 Err(lock) => {
                     let tlut_id = first.palette.ok_or(TexturePatchError::NoPaletteData {
@@ -791,47 +773,38 @@ impl TextureDocument {
                     })?;
                     let tlut =
                         TlutDesc::parse(&self.dat, tlut_id.0).map_err(TexturePatchError::from)?;
-                    let colors = decode_palette(&self.dat, &tlut).map_err(|source| {
+                    locked_colors = decode_palette(&self.dat, &tlut).map_err(|source| {
                         TexturePatchError::UnreadablePalette {
                             descriptor: tlut_id,
                             source,
                         }
                     })?;
-                    let encoded =
-                        gx_texture::encode(rgba, width, height, entry.format, Some(&colors))
-                            .map_err(TexturePatchError::from)?;
-                    let blk = graph.add_aligned_block(encoded, 32);
-                    patch_image_desc(&mut graph, first.image.0, width, height, entry.format, blk)?;
-                    palette_outcome = Some(PaletteOutcome::Kept(lock));
-                    blk
+                    (
+                        ImagePalette::Existing(&locked_colors),
+                        Some(PaletteOutcome::Kept(lock)),
+                    )
                 }
             }
         } else {
-            replace_image(
-                &mut graph,
-                first.image.0,
-                rgba,
-                width,
-                height,
-                entry.format,
-                None,
-            )?
+            (ImagePalette::None, None)
         };
 
-        // Point any other ImageDesc sharing this texture's pixel buffer at the
-        // same new texel block so they stay grouped as one DocumentTexture.
-        for id in descriptors.iter().skip(1) {
-            if id.image != first.image {
-                patch_image_desc(
-                    &mut graph,
-                    id.image.0,
-                    width,
-                    height,
-                    entry.format,
-                    texel_block,
-                )?;
-            }
-        }
+        let replaced = replace_images(
+            &mut graph,
+            &image_offsets,
+            rgba,
+            width,
+            height,
+            entry.format,
+            palette,
+        )?;
+        let palette_outcome = if replaced.palette_block.is_some() {
+            Some(PaletteOutcome::Rebuilt {
+                colors: replaced.palette_colors,
+            })
+        } else {
+            locked_outcome
+        };
 
         let after = graph.to_bytes()?;
         let new_dat = DatFile::parse(&after)?;
@@ -1093,40 +1066,6 @@ fn build_index(
     }
     let surfaces = color::surfaces(dat, &scene, &textures);
     Ok((scene, textures, surfaces))
-}
-
-fn patch_image_desc(
-    graph: &mut BlockGraph,
-    image_desc_offset: u32,
-    width: u16,
-    height: u16,
-    format: TextureFormat,
-    texel_block: BlockId,
-) -> Result<(), EditError> {
-    let (img_block, img_off) =
-        graph
-            .locate_original_offset(image_desc_offset)
-            .ok_or(EditError::OffsetNotFound {
-                offset: image_desc_offset,
-            })?;
-    let img_len = graph.block(img_block).map_or(0, |b| b.bytes.len());
-    if (img_off as usize).saturating_add(0x18) > img_len {
-        return Err(EditError::TruncatedDescriptor {
-            descriptor: "ImageDesc",
-            block: img_block,
-            offset: img_off,
-            need: 0x18,
-            len: img_len,
-        });
-    }
-    let blk = graph.block_mut(img_block).expect("validated img_block");
-    let base = img_off as usize;
-    blk.bytes[base + 0x04..base + 0x06].copy_from_slice(&width.to_be_bytes());
-    blk.bytes[base + 0x06..base + 0x08].copy_from_slice(&height.to_be_bytes());
-    blk.bytes[base + 0x08..base + 0x0C].copy_from_slice(&format.to_gx().to_be_bytes());
-    blk.bytes[base + 0x0C..base + 0x10].copy_from_slice(&0u32.to_be_bytes());
-    blk.set_reloc(img_off, texel_block, 0);
-    Ok(())
 }
 
 /// A descriptor pair and the image data it reads: data offset, width,
@@ -1629,7 +1568,10 @@ mod tests {
     #[test]
     fn import_resized_rebuilds_via_block_graph_and_undoes_cleanly() {
         use tgg_hsd::hsd::Material;
-        use tgg_hsd::hsd::edit::{add_dobj, add_image, add_jobj, add_material, add_mobj, add_tobj};
+        use tgg_hsd::hsd::edit::{
+            DObjSpec, JObjSpec, MObjSpec, TObjSpec, add_dobj, add_image, add_jobj, add_material,
+            add_mobj, add_tobj,
+        };
         use tgg_hsd::raw::graph::BlockGraph;
 
         let mut graph = BlockGraph::new();
@@ -1643,30 +1585,35 @@ mod tests {
             None,
         )
         .unwrap();
-        let tobj_blk = add_tobj(&mut graph, None, 0, 0, 1, 1, 0, 1.0, Some(img_blk), None);
-        let mat_blk = add_material(
+        let tobj_blk = add_tobj(
             &mut graph,
-            &Material {
-                ambient: [128, 128, 128, 255],
-                diffuse: [255, 255, 255, 255],
-                specular: [255, 255, 255, 255],
-                alpha: 1.0,
-                shininess: 50.0,
+            &TObjSpec {
+                image: Some(img_blk),
+                ..Default::default()
             },
         );
-        let mobj_blk = add_mobj(&mut graph, 0, Some(tobj_blk), Some(mat_blk), None);
-        let dobj_blk = add_dobj(&mut graph, None, Some(mobj_blk), None);
+        let mat_blk = add_material(&mut graph, &Material::default());
+        let mobj_blk = add_mobj(
+            &mut graph,
+            &MObjSpec {
+                tobj: Some(tobj_blk),
+                material: Some(mat_blk),
+                ..Default::default()
+            },
+        );
+        let dobj_blk = add_dobj(
+            &mut graph,
+            &DObjSpec {
+                mobj: Some(mobj_blk),
+                ..Default::default()
+            },
+        );
         let jobj_blk = add_jobj(
             &mut graph,
-            0,
-            None,
-            None,
-            Some(dobj_blk),
-            [0.0; 3],
-            [1.0; 3],
-            [0.0; 3],
-            None,
-            None,
+            &JObjSpec {
+                dobj: Some(dobj_blk),
+                ..Default::default()
+            },
         );
         graph.set_root("Test_joint", jobj_blk, 0);
         let original = graph.to_bytes().unwrap();
@@ -1687,6 +1634,15 @@ mod tests {
         );
         assert!(doc.is_modified());
 
+        // Resizing back down reuses the exclusive texel leaf block in-place (no bloat).
+        let shrunk = doc
+            .import_resized(TextureIndex(0), 4, 4, &initial_rgba)
+            .unwrap();
+        assert_eq!(shrunk.lossy_texels, 0);
+        assert_eq!(doc.bytes().len(), original.len());
+
+        assert_eq!(doc.undo().unwrap().unwrap(), Undone::Archive);
+        assert_eq!((doc.textures()[0].width, doc.textures()[0].height), (8, 8));
         assert_eq!(doc.undo().unwrap().unwrap(), Undone::Archive);
         assert_eq!((doc.textures()[0].width, doc.textures()[0].height), (4, 4));
         assert_eq!(doc.bytes(), original);
