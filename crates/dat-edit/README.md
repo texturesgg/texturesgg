@@ -1,5 +1,12 @@
 # `dat-edit`
 
+> **Note:** For standalone, MIT-licensed HAL HSD (`.dat`) parsing, editing, mesh
+> rebuilding, and MEP-1 cosmetic-safety verification, use
+> **[`tgg-hsd`](https://crates.io/crates/tgg-hsd)** (and
+> **[`gx-texture`](https://crates.io/crates/gx-texture)** /
+> **[`melee-pack`](https://crates.io/crates/melee-pack)**). This crate is the
+> internal GPL-3.0 document/undo editor backing `tgg-studio`.
+
 `dat-edit` writes texture and color edits back into HSD DAT archives.
 `dat-parser` reads archives and stays read-only; this crate owns writing. See
 [`docs/DAT_LAYERING_ARCHITECTURE.md`](https://github.com/texturesgg/texturesgg/blob/main/docs/DAT_LAYERING_ARCHITECTURE.md).

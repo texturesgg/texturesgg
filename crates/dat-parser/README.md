@@ -1,5 +1,13 @@
 # dat-parser
 
+> **Note:** Looking for a standalone, MIT-licensed HAL HSD (`.dat`) parser,
+> mutable block graph, GX codec, or MEP-1 cosmetic-safety verifier? Use
+> **[`tgg-hsd`](https://crates.io/crates/tgg-hsd)** (and
+> **[`gx-texture`](https://crates.io/crates/gx-texture)** /
+> **[`melee-pack`](https://crates.io/crates/melee-pack)**). `dat-parser` is the
+> GPL-3.0 scene and draw-evaluation layer built on `tgg-hsd` to feed
+> `hsd-render` and `tgg-studio`.
+
 Parser and renderer-neutral semantic layer for HAL's HSD `.dat` archives, the
 model format of Super Smash Bros. Melee and other HAL GameCube games.
 
