@@ -1,5 +1,5 @@
 pub mod display_list;
-pub mod texture;
+pub use tgg_hsd::gx::texture;
 pub mod vertex;
 
 /// GX primitive type opcodes.

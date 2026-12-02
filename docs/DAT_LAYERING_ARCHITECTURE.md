@@ -10,7 +10,7 @@ reproducible from those bytes.
 ## Layers
 
 ```text
-hal-dat-raw                archive bytes, header, relocation, roots, externs
+tgg-hsd                    archive bytes, header, relocation, roots, externs, BlockGraph, core descriptors
 gx-texture                 GX texel and palette codec on raw bytes (no DAT knowledge)
     ↓
 dat-parser::descriptor     serialized HSD descriptors (JObj, DObj, PObj, MObj, TObj, AObj)
@@ -42,8 +42,8 @@ never interpret raw HSD flags that a contract already resolves.
 
 | Path                                             | Owns                                                                                                                                                                                                                                                                                                                             |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/hal-dat-raw`                           | Bounded byte reads, header/table extents, relocation-site pointer resolution, public roots, extern fixup chains, archive errors and limits.                                                                                                                                                                                      |
-| `dat-parser/src/descriptor/`                     | Loss-aware parsers for serialized descriptors (`DescriptorReader`, `jobj`, `dobj`, `pobj`, `mobj`, `tobj`, animation, the stage map head, traversal budgets). `dat_parser::raw` re-exports `hal-dat-raw`.                                                                                                                        |
+| [`tgg-hsd`](https://github.com/texturesgg/tgg-hsd) | Standalone MIT HSD archive engine: bounded byte reads, header/table extents, relocation-site pointer resolution, public roots, extern fixup chains, mutable `BlockGraph`, core descriptors (`DObj`, `MObj`, `TObj`, `MapHead`), and MEP-1 cosmetic safety. |
+| `dat-parser/src/descriptor/`                     | Remaining serialized descriptor parsers (`jobj`, `pobj`, animation, traversal budgets), re-exporting `tgg-hsd`'s `raw` and core descriptors.                                                                                                                      |
 | [`gx-texture`](https://github.com/texturesgg/gx-texture) | Standalone MIT GX texture codec: texel and palette decoding, encoding, CMPR, and block layout.                                                                                                                                                                                                                                   |
 | `dat-parser/src/gx/`                             | Display lists, vertex attribute decode, DAT-backed texture decoding over `gx-texture`, PNG output.                                                                                                                                                                                                                               |
 | `crates/dat-edit`                              | In-place DAT writing: `patch_texture` re-encodes changed texture blocks and writes them back without moving data. `dat-parser` stays read-only.                                                                                                                                                                                  |
