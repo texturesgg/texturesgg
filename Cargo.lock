@@ -969,6 +969,7 @@ version = "0.2.0"
 dependencies = [
  "dat-parser",
  "gx-texture",
+ "tgg-hsd",
  "thiserror 2.0.20",
 ]
 
@@ -3977,7 +3978,7 @@ dependencies = [
 [[package]]
 name = "tgg-hsd"
 version = "0.1.0"
-source = "git+https://github.com/texturesgg/tgg-hsd?rev=d0600c8d13ed3fb32e249d80b3842b89a93a824f#d0600c8d13ed3fb32e249d80b3842b89a93a824f"
+source = "git+https://github.com/texturesgg/tgg-hsd?rev=f2a2bbc9fe0d8f4e7d2635da737b01d77bd9462f#f2a2bbc9fe0d8f4e7d2635da737b01d77bd9462f"
 dependencies = [
  "gx-texture",
  "thiserror 2.0.20",

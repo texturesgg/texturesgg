@@ -866,18 +866,23 @@ fn an_imported_png_shows_on_the_model_and_undoes() {
 }
 
 #[test]
-fn a_png_of_the_wrong_size_is_turned_away() {
+fn a_resized_png_rebuilds_the_texture_and_undoes() {
     let (mut rt, _disc, _data) = editing();
     let files = tempfile::tempdir().expect("temp dir");
     let small = png(files.path(), 4, [0, 0, 255, 255]);
     rt.update(|app, _| crate::editor::files::import_file(app, 0, &small));
-    let notice = rt.state.notice.clone().expect("it says why");
-    assert!(
-        notice.error && notice.text.contains("is 4×4; this texture is 8×8"),
-        "{}",
-        notice.text
-    );
-    assert!(!rt.state.editor.as_ref().expect("still editing").modified());
+    let notice = rt.state.notice.clone().expect("it reports the import");
+    assert!(!notice.error, "{}", notice.text);
+    let editor = rt.state.editor.as_ref().expect("still editing");
+    assert!(editor.modified());
+    let tex = &editor.listing.document.as_ref().expect("open").textures()[0];
+    assert_eq!((tex.width, tex.height), (4, 4));
+
+    rt.update(|app, _| crate::editor::actions::undo(app));
+    let editor = rt.state.editor.as_ref().expect("still editing");
+    assert!(!editor.modified());
+    let tex = &editor.listing.document.as_ref().expect("open").textures()[0];
+    assert_eq!((tex.width, tex.height), (8, 8));
 }
 
 #[test]
