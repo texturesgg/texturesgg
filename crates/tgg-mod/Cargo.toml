@@ -12,7 +12,7 @@ description = "Mod packages for tgg-melee: manifests, declared hooks, catalogs, 
 
 [dependencies]
 gc-iso = { path = "../gc-iso" }
-tgg-hsd = { workspace = true, features = ["safety"] }
+melee-pack.workspace = true
 # Reading the records a mod's library carries, the game's tgg_port section,
 # and the symbols a library links against: ELF on Linux, PE on Windows,
 # Mach-O on macOS. Unaligned: a Mach-O file's load commands needn't sit at
@@ -24,8 +24,6 @@ serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-# Clean-room MEP-1 patch entries (RFC 8878 Zstd raw-prefix dictionary frames).
-zstd = { version = "0.12", default-features = false }
 # Unpacking tgg-melee releases.
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
