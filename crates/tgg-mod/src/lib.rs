@@ -63,6 +63,7 @@ pub mod install;
 pub mod local;
 pub mod lock;
 pub mod manifest;
+pub mod mep1;
 pub mod net;
 pub mod netplay;
 pub mod package;
@@ -101,6 +102,10 @@ pub use local::{
 };
 pub use lock::{Lock, LockEntry, game_running};
 pub use manifest::{Manifest, ModClass, ModId, ModKind, Tier};
+pub use mep1::{
+    AssetPackManifest, EntryMode, EntryVerification, LoadedPack, Mep1Error, PackEntry,
+    PackVerification,
+};
 pub use net::{HttpNet, Net, NetError};
 pub use netplay::Netplay;
 pub use package::{Package, ScriptListing};
