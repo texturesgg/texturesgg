@@ -12,7 +12,7 @@ description = "Internal in-place HSD DAT editor for tgg-studio (for standalone M
 publish = false
 
 [dependencies]
-dat-parser = { version = "0.2.0", path = "../dat-parser" }
+dat-parser = { version = "0.3.0", path = "../dat-parser" }
 gx-texture.workspace = true
 tgg-hsd.workspace = true
 thiserror = "2"

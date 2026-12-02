@@ -42,6 +42,25 @@ pub struct PreparedTexture {
     pub rgba: Vec<u8>,
 }
 
+/// GameCube GX `GX_TF_I4` (0) and `GX_TF_I8` (1) replicate intensity into all
+/// four RGBA channels `[I, I, I, I]` when sampled by TEV, whereas image
+/// editors decode them with opaque alpha `[I, I, I, 255]`.
+pub(crate) fn is_intensity_format(gx_format: u32) -> bool {
+    matches!(gx_format, 0 | 1)
+}
+
+/// Converts decoded RGBA8 pixels into GPU-ready texels for `gx_format`,
+/// replicating `R -> A` for `I4`/`I8` to match GameCube GX hardware sampling.
+pub(crate) fn gpu_rgba_for_format(gx_format: u32, rgba: &[u8]) -> Vec<u8> {
+    let mut out = rgba.to_vec();
+    if is_intensity_format(gx_format) {
+        for px in out.as_chunks_mut::<4>().0 {
+            px[3] = px[0];
+        }
+    }
+    out
+}
+
 /// Prepared textures by content, and the prepared texture of each scene
 /// texture seen so far.
 #[derive(Default)]
@@ -335,7 +354,7 @@ fn prepare_texture(
                 scene_textures: vec![scene_texture],
                 width,
                 height,
-                rgba: rgba.to_vec(),
+                rgba: gpu_rgba_for_format(content.format, rgba),
             });
             cache.by_content.insert(content, textures.len() - 1);
             textures.len() - 1
@@ -546,5 +565,21 @@ mod tests {
     fn specular_stages_are_skipped_without_specular_lighting() {
         let plan = tev_plan(&[HsdLightMap::SPECULAR], true, false);
         assert_eq!(plan, vec![TevStep::DiffuseLighting]);
+    }
+
+    #[test]
+    fn i4_and_i8_replicate_intensity_into_alpha_for_gx_sampling() {
+        let src = [0x11, 0x11, 0x11, 0xFF, 0x80, 0x80, 0x80, 0xFF];
+        assert_eq!(
+            gpu_rgba_for_format(0, &src),
+            vec![0x11, 0x11, 0x11, 0x11, 0x80, 0x80, 0x80, 0x80]
+        );
+        assert_eq!(
+            gpu_rgba_for_format(1, &src),
+            vec![0x11, 0x11, 0x11, 0x11, 0x80, 0x80, 0x80, 0x80]
+        );
+        // Non-intensity formats (e.g. IA4=2, RGBA8=6, CMPR=14) keep their alpha.
+        assert_eq!(gpu_rgba_for_format(6, &src), src.to_vec());
+        assert_eq!(gpu_rgba_for_format(14, &src), src.to_vec());
     }
 }

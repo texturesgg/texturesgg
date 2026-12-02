@@ -6,10 +6,10 @@
       "name": "stock-captain-falcon",
       "note": "PlCaNr.dat: XLU DObj before OPA DObjs, 20 multi-texture materials, reflection",
       "views": {
-        "back": "8d69ff3bee2ee3223cbc3bbc15eb27001d143e4f7d647d0ae9a370aa648598c9",
-        "front": "a3c6a47812921d2bdb8a5251975fd9c0dff1ec4cccee30269118e21748691541",
-        "negative-x": "047079b44c96d383514a7764971fc02d7076435ad6ba955be4f297b77cb81abb",
-        "positive-x": "26182e3d072d09ad2c0626e1d3702cdb8c806b8b34f5293943aa13b17c5bebe7"
+        "back": "099ac5994d8ce2f8aed3b9c3a34bb03c572bba03f965712509b33de691e5218d",
+        "front": "7ce6b34401b465fe9968e626a5b0d52a1867778bb50caa4b07dadd81bd0bbfe0",
+        "negative-x": "5b806fe0691b8303673448ebd83672d83cfde1b84584fb69e8fab236c2775b2a",
+        "positive-x": "34c993a03b8d46632f2701a12efa174fb603f4435eaa3429d9172d0b4b7e1618"
       }
     },
     {
@@ -17,10 +17,10 @@
       "name": "stock-falco",
       "note": "PlFcNr.dat: all-opaque control",
       "views": {
-        "back": "8f4ba4cc93537df0b2890b69dd96b30217fee27e62586d355532c9deab75236f",
-        "front": "a81b71bb54a45c353500863b1a166ad3cfea45a1ceda467095413e8895123db6",
-        "negative-x": "fbee61920529cadc34b101acd1b276dc9b54dd4d92e02997d560c6f84ff28a85",
-        "positive-x": "62d2d41c6abe755f863979322a7ecc382ea8d90c2f3bae9d2b380fedd94b72d9"
+        "back": "7c734ae80f31bfebc7d7543fcf882866e53e287d6ef3d4c2d7e85a57734500cc",
+        "front": "1eb956e85d86041ec225bcd5213466b89382165c4118303822ac4b116b18a3b1",
+        "negative-x": "8277f68585d5883fa6b859a54091254a5a204f1b24152a97a5010b56411f1d0d",
+        "positive-x": "9ae1ce1af27b58f881dc4b1a8c7656593c6d2f29b648a08e80b4201550c478fa"
       }
     },
     {
@@ -28,10 +28,10 @@
       "name": "stock-ganondorf",
       "note": "PlGnNr.dat: 12 XLU materials, multi-texture",
       "views": {
-        "back": "a79ef004705cd2079d987b1473316cb279514edd809da22d66b25b1e67172564",
-        "front": "63839998878096ab4113bdc6a4ff39a5df6a721791e086cb1d8412ded625ddcd",
-        "negative-x": "8a0de691d96809489bc799306a79ba2991e09bf96b6d6883cde5a1007dd55ef0",
-        "positive-x": "4e397f5530b6560a296a31f8c908aa2a07f8cdcbf2d1d1a3668a8d34d7c8ee5b"
+        "back": "72a1178d6cb65fc4623bdb4ab6f26ef818c97d885faa32b5b163d3b46d332b80",
+        "front": "f01c0236d37a8ade341bc5e48ad2643dafd89837f3c41d68f9caa6731b9f192e",
+        "negative-x": "27296b53a3caa0fb7189fb075d76279b40cd45e1e85c868fcd48049c06fe189d",
+        "positive-x": "c60e17838c0fe012a44190b1f576faf4b71c5203781d7e21f91f812a16072138"
       }
     },
     {
@@ -39,10 +39,10 @@
       "name": "stock-bowser",
       "note": "PlKpNr.dat: 22 multi-texture materials, reflection",
       "views": {
-        "back": "f3fc2a92683751db86b36ffaa21a5b1c432af07b8ce6d599375000931917c102",
-        "front": "a055e5b85e22a9206d3bd9c6930e08d90467d73a5c5702cb1d9172c9301a2fba",
-        "negative-x": "ad6f687db1d84acba4dc0e7a1958fb2c0337bde2706e1c759d94483856db55c9",
-        "positive-x": "5a60d96b7d3b81d8beb5b1275ef796abaab1318bd4948b04363bbece405f9cbe"
+        "back": "b83ec7a00c6d6e99cd2fac096ca0c8ec0a33b4d87903befa7b1f76acf3d119c5",
+        "front": "99e977cfd70be54e6414d6be83c712694e800b2fccbd9d58a47120de1d2d1744",
+        "negative-x": "cb4e0f0ea3ac0f7c32ef41110854995fb20834331d8f0f019b3ba835b776f74c",
+        "positive-x": "734cc23c14657264b32e385d2e035052a4ea03e56480b3d8c8f07912c2ec56ea"
       }
     },
     {
@@ -50,10 +50,10 @@
       "name": "stock-peach",
       "note": "PlPeNr.dat: XLU before OPA, 10 reflection stages",
       "views": {
-        "back": "d3d53ad4b734295d88110e20a402062ac2822284cdb02a2d5e1d0d347ed82974",
-        "front": "efa7aa2feb4109fa2deaa798541d9e7dc11bee232ceffc9f92f739f7eed2ad9f",
-        "negative-x": "ab354409ec4917e33c7d33958c8dfaf0de38b6eef1b1a63e3a2c5da9e9f11b62",
-        "positive-x": "d1bb3b1def1d88c219fd5a9bc3a43ac31a8b0cc08c30629cf0859c01514210d7"
+        "back": "ed9e41991385784f4d47043693e30eac71ca32c81c897533b3fe8367fbf43d26",
+        "front": "33eac4439545d11c8289f0d65a046a6403fcf17955d38969fe12896a68d8c840",
+        "negative-x": "48fcf82e2e5d5db206223064cc25342fb79e76321e12255e4147588664cdd123",
+        "positive-x": "d7aec15254b9dd3d503a0d37eec0b86ac4f0425bac23c3264a54299b206e3b7f"
       }
     },
     {
@@ -61,10 +61,10 @@
       "name": "stock-kirby",
       "note": "PlKbNr.dat: 10 reflection stages, multi-texture",
       "views": {
-        "back": "a89dd998069b49c2ff8b65ca4d9b632b54ed75e1989469c48299a2db779f6c00",
-        "front": "ae85e938fa2ec8d007c1317af9ad9cbc39099e77399af82aff4171fa14996b65",
-        "negative-x": "8b50fe14f0843467e904b7bd16fe29725b1cff277988148423ee0c360e8471ad",
-        "positive-x": "29629e07d68dfb5e34c2f6631d9a8db49291ad82f7cdec82181e2c2aafe2ae9d"
+        "back": "c610976c38e8f2608d8fc15a6ac3dc57eeccd240e2d37ca89efb2224dd9be5a0",
+        "front": "0c7522effc86a6616e73a90e7db771e34a8907989fdafe7ccc88c59762ddee5f",
+        "negative-x": "01fb9b55e5224d7fb4b47b9673b59f79272064edced3f27ab56e96d542f78cdc",
+        "positive-x": "14d263128dea34f88673056b0e248b6b92d07cddcf56b017b4f7abc2ce359825"
       }
     },
     {
@@ -72,10 +72,10 @@
       "name": "stock-zelda",
       "note": "PlZdNr.dat: XLU before OPA, 10 multi-texture materials",
       "views": {
-        "back": "19a218105f962726d1dee80699641ca9874f6ecee7ed7ddf33ff9efab721346d",
-        "front": "5f25b8235a78a7573d4506ad309e2a926438f622e7d4f46e4fad687970691c13",
-        "negative-x": "334c48f17fa77a33c5c6cb69b1a74c3049bfffd80c2cb0b41ac3481ba93b927b",
-        "positive-x": "354d698db2dda679091b9f49cc896e6c1c3494f01f2570c49020fc5f57f4a309"
+        "back": "57bb7033c7be18259cfab3bba7e00ff28c0f7aed1d2e9405d20bf363313244db",
+        "front": "214b168750f8a27293ff61dec5e49f5f6fc45dc3ad289a996467ed2f88badcdc",
+        "negative-x": "371c00bfb8ca5d61a8fbd696c4c674d22c142a7eaf8e07263550c542b40a6892",
+        "positive-x": "57e65d7959dbe700db8267c42ca37829d0fb6949ec4d7d87cf9660a4fcc24880"
       }
     },
     {
@@ -94,10 +94,10 @@
       "name": "stock-mario",
       "note": "PlMrNr.dat: plain control",
       "views": {
-        "back": "357d95b86d35c30ceb79db2b67dc6cee30bb1a7cafeade52861d6d7006506765",
-        "front": "53d3f400d36ceed3e07c2a731f394bfbc8c9995bfc446c877a793e8b6d173c83",
-        "negative-x": "7419307ddfc9a727e5e2ad767a53efa7d5af5f7ff47dd40c01cd52805181b4e3",
-        "positive-x": "66fddacfed3738b6aa88febf17df3f901266b417275d24bb9ee82aa37f72cc06"
+        "back": "740745b75a44780bc108a3945f355858fe3617aaf5c929fd2b116a699339d73a",
+        "front": "1558f443d43c50d08018e3941accfaa7a5fb328577b77d89e03538e331d586bf",
+        "negative-x": "57ddbb76d149904e5988ad1bea1425e30051331162ef1af3c64de759ca45ca5d",
+        "positive-x": "6708a0114a1a4f8da4e21d97fbafce5d87650e8a7b912f86ef692404cdec269a"
       }
     },
     {
@@ -105,10 +105,10 @@
       "name": "stock-samus",
       "note": "PlSsNr.dat: emboss BUMP stages (skipped), XLU before OPA, multi-texture",
       "views": {
-        "back": "7798e6f007947eb741c6c667c2d0ef26fea37f7e8b6571fda618c6dfdf9945f2",
-        "front": "e3bb2be41239eda6153baeb29408b7479c32b3cfef86c8b574316f03befae47f",
-        "negative-x": "c2fc8145b59480ec10773902dd025ae2182a455c4629881265cee3a783d86d0a",
-        "positive-x": "6a665df2f435e2432f3621cadbf87ae85a93f544839f123a86e090988262054c"
+        "back": "178d3dfa358dc433fedc9ea4b9ad08a6f680ee23d386c16ad6b8facc02ad75fa",
+        "front": "ce7f56546e7e2d80785129c69db8c51041ed039d7757fb9ae15a0be1ee210400",
+        "negative-x": "bb57f761e360d189d4b68df8fc0d53a76fbea5b0ee66c8000a91d9740de74702",
+        "positive-x": "5a74f28b4d61dc41f52a81a8fb10e38bd893bd2f5fa3de117b0639912442747f"
       }
     },
     {
@@ -117,7 +117,7 @@
       "name": "stage-GrBb",
       "note": "GrBb.dat: Big Blue, as it loads plus 90 frames",
       "views": {
-        "front": "2175568f56c047370f77d60f12f50f1e37ec1c69eb9eada1b83a60561b2a5fcd"
+        "front": "a5d760ae0934e2a9efd4e04f54814b7abc8d4c85a459e93a5e6bef1b2d2d8fcd"
       }
     },
     {
@@ -126,7 +126,7 @@
       "name": "stage-GrCn",
       "note": "GrCn.dat: Corneria, as it loads plus 90 frames",
       "views": {
-        "front": "315abc70ebedf4d11820bbf4840e5b60aab446ecb115aef2c4152fca66288e40"
+        "front": "71282cc03a06193e073121a252fb0f93d477a2210a99fbc329c2ea9c99f71a04"
       }
     },
     {
@@ -135,7 +135,7 @@
       "name": "stage-GrCs",
       "note": "GrCs.dat: Princess Peach's Castle, as it loads plus 90 frames",
       "views": {
-        "front": "244755c5458c7a68e473318bdddb07776851c61213cc172ce135aa383393268c"
+        "front": "95d1f058c960f8258a13cbad7c9459911ce7e17d8f26cd90f1645bde06ece9c3"
       }
     },
     {
@@ -144,7 +144,7 @@
       "name": "stage-GrEF1",
       "note": "GrEF1.dat, as it loads plus 90 frames",
       "views": {
-        "front": "01e73b3a9b087d8eb1d17770d8f72f9d63819678f4047e68750fdef95ed51bd1"
+        "front": "1d873a30d1aaec658f3a38cc39f6848ee121bd67be64ca951ba0d11b87dc71ab"
       }
     },
     {
@@ -153,7 +153,7 @@
       "name": "stage-GrEF2",
       "note": "GrEF2.dat, as it loads plus 90 frames",
       "views": {
-        "front": "ac9dfc324437a8effda4f99e2b07ef35bc1ab20549fefc686cfeaf2a36170c12"
+        "front": "74f1fa0a6dff26a36113f6e38d6dbb53d6afd66145470721649b0a684e12ae09"
       }
     },
     {
@@ -162,7 +162,7 @@
       "name": "stage-GrEF3",
       "note": "GrEF3.dat, as it loads plus 90 frames",
       "views": {
-        "front": "b0f5b8a0c2531edefcf30840c1dbb2197d4db9618cd2822a7f18cc1e6aa75497"
+        "front": "ba3455f3042f4df5f3149046bc460c276a36e3db7d132154c90db74c956a9a0e"
       }
     },
     {
@@ -171,7 +171,7 @@
       "name": "stage-GrFs",
       "note": "GrFs.dat: Fourside, as it loads plus 90 frames",
       "views": {
-        "front": "747b63a549690460f5c03cbf70da9bdf69737a0032dd7bddcdea8e2a743fca9c"
+        "front": "ceb4e28cea932dd2100f1576d251414338d031cc44f9756cfab9635cdf50d5c9"
       }
     },
     {
@@ -180,7 +180,7 @@
       "name": "stage-GrFz",
       "note": "GrFz.dat: Flat Zone, as it loads plus 90 frames",
       "views": {
-        "front": "c7c8549706cd79c8a3957f2992fba71593053ac6ca911d996a8152caf39125c7"
+        "front": "1d621c5dd8422dd083a26452d1260f45a9d35142e74e5701375ed6337a3e6081"
       }
     },
     {
@@ -189,7 +189,7 @@
       "name": "stage-GrGb",
       "note": "GrGb.dat: Great Bay, as it loads plus 90 frames",
       "views": {
-        "front": "be6a99e5f23d7503062a1b0028b4fabbc1d50c4640f1a2e46d643906f53670fc"
+        "front": "8d4d33cd9466ce7867acd2e9e9dd85506b7c17cc7c95979eedaa8308e38ac821"
       }
     },
     {
@@ -198,7 +198,7 @@
       "name": "stage-GrGd",
       "note": "GrGd.dat: Jungle Japes, as it loads plus 90 frames",
       "views": {
-        "front": "89bfdda24e1effce8950f28d99b31758f4c3616883c4c18af8e8d2c705d41a96"
+        "front": "b58a2d3b7885087a4412c40cc1f99bbd85be088a9fca7631bc35920339e1f6c2"
       }
     },
     {
@@ -207,7 +207,7 @@
       "name": "stage-GrGr",
       "note": "GrGr.dat: Green Greens, as it loads plus 90 frames",
       "views": {
-        "front": "0eb9b7038be61d26d42d2f3c5bd56c36087f3eefdfbd529975c4cd0c10a2336c"
+        "front": "4db87eae01e95ecdd16374badbc6a26a96baa5d89e2c96c7ba507be3dacb2f4c"
       }
     },
     {
@@ -216,7 +216,7 @@
       "name": "stage-GrHe",
       "note": "GrHe.dat, as it loads plus 90 frames",
       "views": {
-        "front": "5c7aee31468ba0e5edcecc9a648e4b2e5414b571ce099d297cf58ad8ac4fa8f1"
+        "front": "fea6e22899049ce66b57671a97f724de092e722fdf07916e39f2be602b563093"
       }
     },
     {
@@ -234,7 +234,7 @@
       "name": "stage-GrI1",
       "note": "GrI1.dat: Mushroom Kingdom, as it loads plus 90 frames",
       "views": {
-        "front": "7aa13336adf507f3c510830ec5f3e4f981a0677e7a1161bc9463b71b6fe741c3"
+        "front": "52e0c611b4e77e2c48580d1ffda79051e1bebcf853d9638a63ce037833866132"
       }
     },
     {
@@ -243,7 +243,7 @@
       "name": "stage-GrI2",
       "note": "GrI2.dat: Mushroom Kingdom II, as it loads plus 90 frames",
       "views": {
-        "front": "e5d60a3e82fc10270842aafe486e6740235b75d5c8dad858a0c70be011bc2eb6"
+        "front": "e6d4320108d5b9e8a0f7fe795c7bc5f6a88780e1ec9a9f9a03e72bd40d34b422"
       }
     },
     {
@@ -252,7 +252,7 @@
       "name": "stage-GrIm",
       "note": "GrIm.dat: Icicle Mountain, as it loads plus 90 frames",
       "views": {
-        "front": "8df5946b0b542aade265c55f916e0ed962297d32d3df4dae01847cacb65eddd8"
+        "front": "d90c68166d8cf89eac8334f6b08ecada8542911d3dc497faa9cb682ca887322e"
       }
     },
     {
@@ -261,7 +261,7 @@
       "name": "stage-GrIz",
       "note": "GrIz.dat: Fountain of Dreams, as it loads plus 90 frames",
       "views": {
-        "front": "ac80f489befd3eaa7953f713fc4375e57e11c6f4dd46efb06879de1ce053c92f"
+        "front": "c9f52f1d138476a4e9e0673eb1137a2dbbc5862e503a3e058a12ae7834ed8061"
       }
     },
     {
@@ -270,7 +270,7 @@
       "name": "stage-GrKg",
       "note": "GrKg.dat: Kongo Jungle, as it loads plus 90 frames",
       "views": {
-        "front": "871400b9c496328613f114e40e421afa127acb7223c2109c069969757407401d"
+        "front": "8cea5f5f4990225e267ad054d4e737040285df0486306c173ce1f5a2647b2c0f"
       }
     },
     {
@@ -279,7 +279,7 @@
       "name": "stage-GrKr",
       "note": "GrKr.dat: Brinstar Depths, as it loads plus 90 frames",
       "views": {
-        "front": "44509aaaf188df06e4cb770123747d800df501adee8c774b98865d10cb83599c"
+        "front": "3b56c228181d5fe357c6687976fef145c9c88c4e8f113cf7ad44895c3cb0e8f9"
       }
     },
     {
@@ -288,7 +288,7 @@
       "name": "stage-GrMc",
       "note": "GrMc.dat: Mute City, as it loads plus 90 frames",
       "views": {
-        "front": "ad4ed0ad8f041959580a07ed44a8a8da59227080b6a83533fdc9378d19337540"
+        "front": "c37097fc34bf1a69a26ffc5664581be36e2a7a9a632e3cbdc984b64a70faede4"
       }
     },
     {
@@ -297,7 +297,7 @@
       "name": "stage-GrNBa",
       "note": "GrNBa.dat: Battlefield, as it loads plus 90 frames",
       "views": {
-        "front": "57080017c60329bf04252a986ab74e169f8899ab256716c8ae771bf4b366152c"
+        "front": "5bc9cc5debad3da538451fca59e7e9dd948d5282eb91e2f780854d282543e142"
       }
     },
     {
@@ -315,7 +315,7 @@
       "name": "stage-GrNFg",
       "note": "GrNFg.dat, as it loads plus 90 frames",
       "views": {
-        "front": "1f319a11832db7a1c0404ef109bdd87a50615cd52669a3794faf59fd529c53a3"
+        "front": "d411058f58e1576fa50b453cceb798ea97687918eb965862a555425dd8865d32"
       }
     },
     {
@@ -324,7 +324,7 @@
       "name": "stage-GrNKr",
       "note": "GrNKr.dat, as it loads plus 90 frames",
       "views": {
-        "front": "a7e980e58a24a5ea2c197cb23471ce71cba4a31a13ba703830b3622537907f05"
+        "front": "9ddd08bb00efacd7985638bd9f1a9cc5bef1071b55666f325034425dcbab5868"
       }
     },
     {
@@ -333,7 +333,7 @@
       "name": "stage-GrNLa",
       "note": "GrNLa.dat: Final Destination, as it loads plus 90 frames",
       "views": {
-        "front": "8e1c6f1aee339fcb9e1b93b37d884da547fa55bf71a1b406f89659b3911b9e2a"
+        "front": "5a067ce2377b5c99d0f1ce968ca127427d101859bc0fd4d5be717cf81cbb62c3"
       }
     },
     {
@@ -351,7 +351,7 @@
       "name": "stage-GrNSr",
       "note": "GrNSr.dat, as it loads plus 90 frames",
       "views": {
-        "front": "a971955fde50793e36fbfce2de9b60efa15bc328e3f0387fdde07f23e2d37d0e"
+        "front": "ae2a858a73d9f158612b3f37e68f0120b5f56e38826bbeb6ff8d6e708d30fb83"
       }
     },
     {
@@ -360,7 +360,7 @@
       "name": "stage-GrNZr",
       "note": "GrNZr.dat, as it loads plus 90 frames",
       "views": {
-        "front": "9522e60c42bb3350b8e0f8104fdfd24fc31ee35b9bf1342d5bcb70e19e565add"
+        "front": "78737be5c21d8576d960d3ee35731c1fee12c8b2d78d0d33fb9bdaac1a819f4e"
       }
     },
     {
@@ -387,7 +387,7 @@
       "name": "stage-GrOt",
       "note": "GrOt.dat: Onett, as it loads plus 90 frames",
       "views": {
-        "front": "b89483d1647861f18000228e8b090c415390c9e82d0aadf1f28399019669dc91"
+        "front": "952bf8898eebab70bb03ef14b1dbda9851b18f41dcf46ff0d4977d6afde46034"
       }
     },
     {
@@ -396,7 +396,7 @@
       "name": "stage-GrOy",
       "note": "GrOy.dat: Yoshi's Island N64, as it loads plus 90 frames",
       "views": {
-        "front": "2fb1453ea9bb7a1df33bfbe67694047d283da47da147007752e03b97e18a94a8"
+        "front": "97b6439eef469c5f973cd815aa17e46d8364b90827a7a52840c7dda1b114a72d"
       }
     },
     {
@@ -405,7 +405,7 @@
       "name": "stage-GrPs",
       "note": "GrPs.dat: Pokemon Stadium, as it loads plus 90 frames",
       "views": {
-        "front": "3667f806eac80287ed80ffb3ca40736e8dac1846c7b9814b357d227893b13052"
+        "front": "ec0457335135feb660d8cbe67f09a2227be4da966574608d6ae40042e4a8ecf5"
       }
     },
     {
@@ -423,7 +423,7 @@
       "name": "stage-GrPs2",
       "note": "GrPs2.dat, as it loads plus 90 frames",
       "views": {
-        "front": "c6e8787a629b290d7a9c18eb88f68df2b176913f24206c4859ef1ddc975be6ad"
+        "front": "7879c49d4c30ecb8c6ea68c304e8718d33d7c0e399d074cb02e1b6895583807f"
       }
     },
     {
@@ -450,7 +450,7 @@
       "name": "stage-GrPu",
       "note": "GrPu.dat: Poke Floats, as it loads plus 90 frames",
       "views": {
-        "front": "e406ec8805ba7bd84b2384d6983b8e2b3633807218dea525f3d27f87561b820c"
+        "front": "d27fe0d2f9277ba2c3d42753d85825bca8bab15c26b45e6de7a803a2e288cc08"
       }
     },
     {
@@ -468,7 +468,7 @@
       "name": "stage-GrSh",
       "note": "GrSh.dat: Temple, as it loads plus 90 frames",
       "views": {
-        "front": "a3c5df18bbcad989b8344889a9c7820e2ed84a69f60e76e907732a14fcfa36b3"
+        "front": "eb86d9a89a05a69a6e74508d371ff012fa4d68fc37d70cae409abee3e9e0b653"
       }
     },
     {
@@ -477,7 +477,7 @@
       "name": "stage-GrSt",
       "note": "GrSt.dat: Yoshi's Story, as it loads plus 90 frames",
       "views": {
-        "front": "3506669d2354267188db0510a2d7826f5d8678415a6088d40b9f95328d955451"
+        "front": "859a3baf6a2039851cfe28325e6a029a76cc20e0a429f68e6d98efdf1cfadc37"
       }
     },
     {
@@ -495,7 +495,7 @@
       "name": "stage-GrTCl",
       "note": "GrTCl.dat, as it loads plus 90 frames",
       "views": {
-        "front": "c9c4d31d5ab3193a36442bb90d3a4c457fff8473029f7598a2747606d2a1cc0f"
+        "front": "29f6b79c58c596fe7022fd4c30be7e4f100a293fbda155c43eef8fb5a166e396"
       }
     },
     {
@@ -504,7 +504,7 @@
       "name": "stage-GrTDk",
       "note": "GrTDk.dat, as it loads plus 90 frames",
       "views": {
-        "front": "8ee5182eb7eb2381a66ef7761e546f4a058dae688d093954be200693ad98ffb4"
+        "front": "517e2c3636bb0dc2e4020bcf60c4d970bca8c0866e1a090a301cade5be2cd23b"
       }
     },
     {
@@ -513,7 +513,7 @@
       "name": "stage-GrTDr",
       "note": "GrTDr.dat, as it loads plus 90 frames",
       "views": {
-        "front": "1e9e7d942e1c55f40e79c04080d1bd82f0c58c7e9143e643790f5623928f5a66"
+        "front": "67eca518c6024ceaeb3ad819881d7d53c307c16fb05e05df8c518df50c64eac7"
       }
     },
     {
@@ -522,7 +522,7 @@
       "name": "stage-GrTFc",
       "note": "GrTFc.dat, as it loads plus 90 frames",
       "views": {
-        "front": "8452313a5ea93595e8435ee4871fa90acc584847199f4d732b275b09e51ee349"
+        "front": "ab8268adaf41304748e30ad6a5d389ad54b7cdf69a692adbf43dc814d80cf0e9"
       }
     },
     {
@@ -531,7 +531,7 @@
       "name": "stage-GrTFe",
       "note": "GrTFe.dat, as it loads plus 90 frames",
       "views": {
-        "front": "1c7eb0e4ef34c0e3d651c7cf289dfde74cdd9b7698a89feffba0d3aa3e5eb0d4"
+        "front": "831dd6abd6c89de460c4fdeb87f07343d0f5c49cf9acdbbdb1ffcfeb3f2e407f"
       }
     },
     {
@@ -540,7 +540,7 @@
       "name": "stage-GrTFx",
       "note": "GrTFx.dat, as it loads plus 90 frames",
       "views": {
-        "front": "cb9b8f2d6f37bf08343473ff0d9068b5c0b0fe7478a47d4ec123e8c3a8ed9747"
+        "front": "902a5952699c79c2ed2a9d4f08388934429cd40ce0a985549fa7725cd7877a21"
       }
     },
     {
@@ -549,7 +549,7 @@
       "name": "stage-GrTGn",
       "note": "GrTGn.dat, as it loads plus 90 frames",
       "views": {
-        "front": "9b882d2999da2d5f6992698ec65f41a1b74b368bcc82913ce2047e68ef9b1599"
+        "front": "dce12d574d575029994517dd8c8437c8e2a1f641df504e8a52431406acb6f6ca"
       }
     },
     {
@@ -558,7 +558,7 @@
       "name": "stage-GrTGw",
       "note": "GrTGw.dat, as it loads plus 90 frames",
       "views": {
-        "front": "55eb7b85e9d1d3a433032eeb5ee2d3b8afe750f6759cd1d06a742548b9a7f3f7"
+        "front": "8cb5abad0fe44636cd3df1269417ff04bf56f7a6b834fa3a20c608ae39d1d01e"
       }
     },
     {
@@ -576,7 +576,7 @@
       "name": "stage-GrTKb",
       "note": "GrTKb.dat, as it loads plus 90 frames",
       "views": {
-        "front": "697296a5b85db53e26c6569f6ec742520624e71f088f102c21a3a8972179963b"
+        "front": "b1979a0c33ee0977d01083c6d78783c5983133fadd85986d4704171b4b4632f3"
       }
     },
     {
@@ -594,7 +594,7 @@
       "name": "stage-GrTLg",
       "note": "GrTLg.dat, as it loads plus 90 frames",
       "views": {
-        "front": "1e5f9d7aac5d74cc20e0ed387f687ca5ee68391eeb5055006f98ad37f19d55d5"
+        "front": "61e712d52449c24e0688649147f69ac0f2760fad3eabc41e70b19fb1fde3424e"
       }
     },
     {
@@ -612,7 +612,7 @@
       "name": "stage-GrTMr",
       "note": "GrTMr.dat, as it loads plus 90 frames",
       "views": {
-        "front": "d7db1272d45359d3c4e70a66a406a2d017ede6c6209e210467aa88ab82c7e47d"
+        "front": "1715993af66400ade995208eb2ba57bd8281dfd5edb07718243157a4613f3dea"
       }
     },
     {
@@ -630,7 +630,7 @@
       "name": "stage-GrTMt",
       "note": "GrTMt.dat, as it loads plus 90 frames",
       "views": {
-        "front": "05608b0b4b78e6c49f851ad1976095c0605c6f3cfc8160ce0cbcf3081095831d"
+        "front": "08a5d25b91488ef0fcde07bd623457561a84e150091b8bd4d1f4c874bab4a188"
       }
     },
     {
@@ -639,7 +639,7 @@
       "name": "stage-GrTNs",
       "note": "GrTNs.dat, as it loads plus 90 frames",
       "views": {
-        "front": "0237ce53bf1bbb1aad251aa16f082f6fa700009d5a6df638dbdbb1daabac7097"
+        "front": "3f0ed464098ae4b2ca4cfeeb7ae84ac9ab0fbf54dea48766c4049dce1d581582"
       }
     },
     {
@@ -648,7 +648,7 @@
       "name": "stage-GrTPc",
       "note": "GrTPc.dat, as it loads plus 90 frames",
       "views": {
-        "front": "42ac9bc95dabcbf16a2a8de44ec7829fc28af251acf8bc9be14cc251b2b99b13"
+        "front": "12c2c102c6b0d2f36a53880e0f65959bc586c42901dc40170f64ebf1feff7e69"
       }
     },
     {
@@ -666,7 +666,7 @@
       "name": "stage-GrTPk",
       "note": "GrTPk.dat, as it loads plus 90 frames",
       "views": {
-        "front": "0d0daeac55cb9945762cd2af72eb13e642f3a0801fd7f21cc17c279ff0dbe441"
+        "front": "399325fa644865e366463b502e3c5f6869e13702795d1dfb56036dad6d63cf15"
       }
     },
     {
@@ -675,7 +675,7 @@
       "name": "stage-GrTPr",
       "note": "GrTPr.dat, as it loads plus 90 frames",
       "views": {
-        "front": "38b1f26ce9e6e9747bb66170d3594eb92b4eabaa0b546fad6c01fc2bfc0fb880"
+        "front": "d7ce5735911f166ff3c5a6289e0d373ced6b23075b35c4b846f96c1d1848b40c"
       }
     },
     {
@@ -693,7 +693,7 @@
       "name": "stage-GrTSs",
       "note": "GrTSs.dat, as it loads plus 90 frames",
       "views": {
-        "front": "2cf897520a9b7fa30d43900ea3dfff3bd698c5b3e1f787e98f171bdc1b15fc19"
+        "front": "d33447d5079e51e985dfeb0d075b7a7b2de4a124bd2b5f14c5854c4ae1fe883c"
       }
     },
     {
@@ -702,7 +702,7 @@
       "name": "stage-GrTYs",
       "note": "GrTYs.dat, as it loads plus 90 frames",
       "views": {
-        "front": "f4c4fc890ff8e4cc25669198b15799b4e9652a5c536408077e3014d8227c8b78"
+        "front": "4407eda383865b63bf6abdede5c7a5dbc2e35c679dcccdab230d5516b09fba77"
       }
     },
     {
@@ -711,7 +711,7 @@
       "name": "stage-GrTZd",
       "note": "GrTZd.dat, as it loads plus 90 frames",
       "views": {
-        "front": "2c95f6033f99f103863e15deccc74fa36531fddf50c9ae469252c7adb698459f"
+        "front": "1c58baf0069e90e43dffd1981c884679bbf3f72e51407c3449e5e42b547e373b"
       }
     },
     {
@@ -720,7 +720,7 @@
       "name": "stage-GrTe",
       "note": "GrTe.dat, as it loads plus 90 frames",
       "views": {
-        "front": "255da382e2b1fd393aaa110298326b4229c54b84cc293ab33a142aa7f9544265"
+        "front": "1755df49314d6a8b32424ee0c160a622f949a35104cb482526b27c298838d6cd"
       }
     },
     {
@@ -729,7 +729,7 @@
       "name": "stage-GrVe",
       "note": "GrVe.dat: Venom, as it loads plus 90 frames",
       "views": {
-        "front": "32492ca012b597b92c0dc3c15be9e61dec4bd791006e9f173770c96a8c375eca"
+        "front": "61fe7fe10c747c3526aff8f5798e556184aea953b9699e6468239d03269bc934"
       }
     },
     {
@@ -738,7 +738,7 @@
       "name": "stage-GrYt",
       "note": "GrYt.dat: Yoshi's Island, as it loads plus 90 frames",
       "views": {
-        "front": "f806dd55a651bfc432585fa28a12c5c4ed1221f12b5a607822a18178945f9c14"
+        "front": "ae3e8dd3f1ae951a24bc25605ccf64d9852bfcd8d0c7a9cf2a3ecd00c7415b4d"
       }
     },
     {
@@ -747,7 +747,7 @@
       "name": "stage-GrZe",
       "note": "GrZe.dat: Brinstar, as it loads plus 90 frames",
       "views": {
-        "front": "3b0c7843d61941d242a4629328302f301849f0310499870ce1ae9c0ba35a0892"
+        "front": "59308284cbd7c7b045d9a668b80be703b76cd8dc1d6f2c306acd0241692cd697"
       }
     },
     {
@@ -757,8 +757,8 @@
       "name": "move-fox-shine",
       "note": "PlFxNr.dat in its down special: the shine held to the hip by position, billboarded, drawn over Fox (ZMODE_ALWAYS)",
       "views": {
-        "front": "02ed1a9093c0360593b4c010986350050f179126205582f57b3a6b1c0a1644c8",
-        "positive-x": "ba5b0eae8d19a88b4a340b2d5616824a21ff53764dec9f283e4d210fd986fa14"
+        "front": "500d98d4b07a312c4621eccb5a385d1da659782a156d1c34958899206c5d3296",
+        "positive-x": "ba26b0e4f5396eeebde13f6a971dac51a166b59bc5ef0ced2a8cfc80b43c8173"
       }
     },
     {
@@ -768,8 +768,8 @@
       "name": "move-fox-blaster",
       "note": "PlFxNr.dat in its neutral special: the blaster held by its grip joint, a laser fired at frame 5 three frames out",
       "views": {
-        "front": "41c030832108ff34ebd9eb3698f0785b8479dde00ba71e6e621dc88ad4f3c8ac",
-        "positive-x": "1092054179f4807f34aeb4c8816db2e408f73ff0261d25cc6a90a663b3eafd4a"
+        "front": "faae19a7f6fac63958c6b19a42c64c6be64d3f4f01ab84d689cc081d669ff557",
+        "positive-x": "e3c33565c4e7780889c3a2e1444cb9624fa57f6479317b4a0e81d2581049445c"
       }
     }
   ],
