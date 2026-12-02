@@ -4,8 +4,7 @@
 use crate::DatFile;
 use crate::descriptor::tobj::TlutDesc;
 pub use gx_texture::{
-    PaletteFormat, TextureDecodeError, TextureFormat, UnsupportedPaletteFormat,
-    UnsupportedTextureFormat,
+    DecodeError, PaletteFormat, TextureFormat, UnsupportedPaletteFormat, UnsupportedTextureFormat,
 };
 use thiserror::Error;
 
@@ -26,11 +25,11 @@ pub enum TextureReadError {
     #[error("the palette data at {offset:#x} runs past the data section")]
     PaletteOutOfBounds { offset: u32 },
     #[error(transparent)]
-    Decode(#[from] TextureDecodeError),
+    Decode(#[from] DecodeError),
 }
 
 /// Decode the image at data-section offset `data_ptr` to row-major RGBA8
-/// (`width * height * 4` bytes). CI4 and CI8 need their `tlut`.
+/// (`width * height * 4` bytes). Paletted formats need their `tlut`.
 pub fn decode_texture(
     dat: &DatFile,
     data_ptr: u32,
@@ -39,18 +38,18 @@ pub fn decode_texture(
     format: TextureFormat,
     tlut: Option<&TlutDesc>,
 ) -> Result<Vec<u8>, TextureReadError> {
-    let size = gx_texture::image_data_size(width, height, format)?;
+    let size = format.data_size(width, height).map_err(DecodeError::from)?;
     let raw = dat
         .data_slice(data_ptr, size)
         .ok_or(TextureReadError::ImageOutOfBounds { offset: data_ptr })?;
     let palette = match format.palette_entries() {
         Some(_) => {
-            let tlut = tlut.ok_or(TextureDecodeError::MissingPalette(format))?;
+            let tlut = tlut.ok_or(DecodeError::MissingPalette(format))?;
             Some(decode_palette(dat, tlut)?)
         }
         None => None,
     };
-    Ok(gx_texture::decode_image(
+    Ok(gx_texture::decode(
         raw,
         width,
         height,
@@ -71,7 +70,7 @@ pub fn decode_palette(dat: &DatFile, tlut: &TlutDesc) -> Result<Vec<[u8; 4]>, Te
 
 #[cfg(test)]
 mod tests {
-    use super::{TextureDecodeError, TextureFormat, TextureReadError, decode_texture};
+    use super::{DecodeError, TextureFormat, TextureReadError, decode_texture};
     use crate::DatFile;
 
     fn dat(data: Vec<u8>) -> DatFile {
@@ -92,9 +91,9 @@ mod tests {
         let missing_palette = dat(vec![0; 32]);
         assert_eq!(
             decode_texture(&missing_palette, 0, 8, 8, TextureFormat::Ci4, None),
-            Err(TextureReadError::Decode(
-                TextureDecodeError::MissingPalette(TextureFormat::Ci4)
-            ))
+            Err(TextureReadError::Decode(DecodeError::MissingPalette(
+                TextureFormat::Ci4
+            )))
         );
     }
 }

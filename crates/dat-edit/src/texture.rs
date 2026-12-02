@@ -6,8 +6,8 @@ use dat_parser::descriptor::tobj::{ImageDesc, TlutDesc};
 use dat_parser::gx::texture::{TextureReadError, decode_palette};
 use dat_parser::hsd::scene::{ImageDescId, TlutDescId};
 use gx_texture::{
-    TexelRect, TextureEncodeError, TextureFormat, UnsupportedPaletteFormat,
-    UnsupportedTextureFormat, encode_texture_over, image_data_size,
+    EncodeError, TexelRect, TextureFormat, UnsupportedPaletteFormat, UnsupportedTextureFormat,
+    encode_over,
 };
 use thiserror::Error;
 
@@ -45,7 +45,7 @@ pub enum TexturePatchError {
     #[error(transparent)]
     PaletteFormat(#[from] UnsupportedPaletteFormat),
     #[error(transparent)]
-    Encode(#[from] TextureEncodeError),
+    Encode(#[from] EncodeError),
 }
 
 /// New texel bytes for a texture, where they go, and how much changed.
@@ -67,7 +67,7 @@ pub struct TexturePatch {
 /// color.
 ///
 /// Only storage blocks whose pixels change are re-encoded, and with `dirty`
-/// only the blocks it overlaps are considered (see [`encode_texture_over`]).
+/// only the blocks it overlaps are considered (see [`encode_over`]).
 /// Every TObj or material animation sharing the image data sees the edit
 /// once the bytes are written. The patch is refused when its range runs
 /// past the data section or covers a relocated pointer.
@@ -94,16 +94,12 @@ pub fn patch_texture(
         })
         .transpose()?;
     let format = TextureFormat::try_from(image.format)?;
-    let byte_len = image_data_size(image.width, image.height, format).map_err(|_| {
-        TextureEncodeError::ImageTooLarge {
-            width: image.width,
-            height: image.height,
-            format,
-        }
-    })?;
+    let byte_len = format
+        .data_size(image.width, image.height)
+        .map_err(EncodeError::from)?;
     let original = writable(dat, data_offset, byte_len)?;
 
-    let overwrite = encode_texture_over(
+    let overwrite = encode_over(
         original,
         rgba,
         image.width,
@@ -175,7 +171,7 @@ mod tests {
     use dat_parser::gx::texture::decode_texture;
     use dat_parser::hsd::scene::{ImageDescId, TlutDescId};
     use dat_parser::raw::header::DATA_SECTION_OFFSET;
-    use gx_texture::{TextureEncodeError, TextureFormat, UnsupportedTextureFormat};
+    use gx_texture::{EncodeError, TextureFormat, UnsupportedTextureFormat};
 
     const DESCRIPTOR: ImageDescId = ImageDescId(0);
     const PIXELS: u32 = 0x20;
@@ -303,12 +299,12 @@ mod tests {
             },
         );
         check(
-            archive(10, &[0; 64], 0, &[]),
-            TexturePatchError::Format(UnsupportedTextureFormat(10)),
+            archive(7, &[0; 64], 0, &[]),
+            TexturePatchError::Format(UnsupportedTextureFormat(7)),
         );
         check(
             archive(9, &[0; 64], 0, &[]),
-            TexturePatchError::Encode(TextureEncodeError::MissingPalette(TextureFormat::Ci8)),
+            TexturePatchError::Encode(EncodeError::MissingPalette(TextureFormat::Ci8)),
         );
     }
 

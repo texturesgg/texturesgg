@@ -13,7 +13,6 @@ and write texture and color edits back in place.
 ```text
 crates/
   hal-dat-raw/   HSD DAT archives: bytes, relocation, roots
-  gx-texture/    GameCube texture codec: decode, encode, palettes, CMPR
   gc-iso/        GameCube disc images: read a file, replace a file
   dat-parser/    HSD descriptors, scenes, draw evaluation, animation
   melee-dat/     Melee on top of dat-parser: fighters, stages, their animation
@@ -27,7 +26,9 @@ crates/
   tgg-studio/    The desktop app, on Rune
 ```
 
-The first eight are libraries; all but tgg-mod are published on crates.io.
+The first seven are libraries; all but tgg-mod are published on crates.io
+(the GX texture codec lives in the standalone MIT
+[`gx-texture`](https://github.com/texturesgg/gx-texture) repository).
 Each has a README that says what it owns and what it leaves to the others.
 
 - [`docs/DAT_LAYERING_ARCHITECTURE.md`](docs/DAT_LAYERING_ARCHITECTURE.md): how
@@ -79,11 +80,9 @@ Open Font License; their license files sit beside them in
 the licenses of the crates they're built with in `THIRD_PARTY_NOTICES.txt`,
 which `scripts/notices.py` writes.
 
-Parts of this work build on others': `gx-texture` follows Dolphin's texture
-decoder and adapts its tile walk from libWiiSharp (see its README), and the
-structure tables in `docs/hal_dat/` derive from MKWiiki (see that folder's
-README). What the game does was learned from the
-[Melee decompilation](https://github.com/doldecomp/melee).
+Parts of this work build on others': the structure tables in `docs/hal_dat/`
+derive from MKWiiki (see that folder's README). What the game does was learned
+from the [Melee decompilation](https://github.com/doldecomp/melee).
 
 Super Smash Bros. Melee is Nintendo's and HAL Laboratory's. This project is not
 affiliated with either.

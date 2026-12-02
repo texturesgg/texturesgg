@@ -12,8 +12,13 @@ description = "In-place edits to HSD DAT archives"
 
 [dependencies]
 dat-parser = { version = "0.2.0", path = "../dat-parser" }
-gx-texture = { version = "0.2.0", path = "../gx-texture" }
+gx-texture.workspace = true
 thiserror = "2"
+
+# Blocks encode independently, so native builds enable rayon parallelism while
+# wasm32 stays single-threaded without SharedArrayBuffer.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+gx-texture = { workspace = true, features = ["parallel"] }
 
 [lints]
 workspace = true

@@ -27,7 +27,7 @@ use dat_parser::hsd::scene::{HsdScene, HsdSceneError, HsdTextureSourceId, TlutDe
 use dat_parser::hsd::texture_animation::texture_animations;
 use dat_parser::raw::header::DATA_SECTION_OFFSET;
 use dat_parser::{DatFile, DatParseError};
-use gx_texture::{PaletteFormat, TexelRect, TextureFormat, image_data_size};
+use gx_texture::{PaletteFormat, TexelRect, TextureFormat};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use thiserror::Error;
 
@@ -660,7 +660,9 @@ impl TextureDocument {
     fn owns_its_pixels(&self, texture: usize) -> Result<(), DocumentError> {
         let extent = |entry: &DocumentTexture| {
             let start = u64::from(entry.data_offset);
-            image_data_size(entry.width, entry.height, entry.format)
+            entry
+                .format
+                .data_size(entry.width, entry.height)
                 .map(|len| start..start + len as u64)
         };
         let Ok(own) = extent(self.texture(texture)?) else {
@@ -759,11 +761,11 @@ impl TextureDocument {
         let reachable = entry.format.palette_entries().unwrap_or(0);
         let count = usize::from(tlut.color_count).min(reachable);
         let format = PaletteFormat::try_from(tlut.format).map_err(TexturePatchError::from)?;
-        let (colors, entries) = gx_texture::build_palette(rgba, format, count)?;
+        let built = gx_texture::build_palette(rgba, format, count)?;
         // Write the palette, then encode the pixels through it.
-        let palette_offset = patch_palette(&self.dat, descriptor, &entries)?;
+        let palette_offset = patch_palette(&self.dat, descriptor, &built.tlut_bytes)?;
         let mut changes = Vec::new();
-        self.write(&mut changes, palette_offset as usize, &entries)?;
+        self.write(&mut changes, palette_offset as usize, &built.tlut_bytes)?;
         let written = patch_texture(
             &self.dat,
             entry.descriptors()[0].image,
@@ -787,7 +789,7 @@ impl TextureDocument {
         self.commit(Some(texture), changes);
         let mut edit = self.edit_report(texture, 0, rgba, None, patch)?;
         edit.palette = Some(PaletteOutcome::Rebuilt {
-            colors: colors.len(),
+            colors: built.colors.len(),
         });
         Ok(edit)
     }
