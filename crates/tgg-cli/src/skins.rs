@@ -23,6 +23,10 @@ pub enum SkinCommand {
         /// The name it shows [default: its file name or pack name]
         #[arg(long)]
         name: Option<String>,
+        /// Clean NTSC 1.02 Melee ISO for applying `patch`-mode MEP-1 packs
+        /// [default: configured `tgg config iso`]
+        #[arg(long, value_name = "ISO")]
+        iso: Option<PathBuf>,
     },
     /// List the skins tgg-melee loads.
     List,
@@ -69,6 +73,14 @@ pub enum SkinCommand {
         /// Optional preview image (`role=path`, e.g. `csp=csp.webp`)
         #[arg(long = "preview")]
         previews: Vec<String>,
+        /// Package entries as clean-room RFC 8878 Zstd patches (`mode: "patch"`)
+        /// against the clean NTSC 1.02 Melee ISO instead of full replacement files
+        #[arg(long)]
+        patch: bool,
+        /// Clean NTSC 1.02 Melee ISO (required when `--patch` is set unless
+        /// configured via `tgg config iso`)
+        #[arg(long, value_name = "ISO")]
+        iso: Option<PathBuf>,
         /// Output .zip path
         #[arg(short, long, value_name = "OUT_ZIP")]
         out: PathBuf,
@@ -82,9 +94,10 @@ pub fn run(command: SkinCommand) -> Result<()> {
             file,
             game_file,
             name,
+            iso,
         } => {
             if mep1::is_pack_path(&file) {
-                install_pack(&skins_file, &file, name.as_deref())
+                install_pack(&skins_file, &file, name.as_deref(), iso.as_deref())
             } else {
                 install_single(&skins_file, &file, game_file, name)
             }
@@ -121,8 +134,21 @@ pub fn run(command: SkinCommand) -> Result<()> {
             version,
             need,
             previews,
+            patch,
+            iso,
             out,
-        } => run_pack(files, id, name, authors, version, need, previews, &out),
+        } => run_pack(
+            files,
+            id,
+            name,
+            authors,
+            version,
+            need,
+            previews,
+            patch,
+            iso.as_deref(),
+            &out,
+        ),
     }
 }
 
@@ -142,16 +168,15 @@ fn install_single(
     Ok(())
 }
 
-fn install_pack(skins_file: &Path, path: &Path, override_name: Option<&str>) -> Result<()> {
+fn install_pack(
+    skins_file: &Path,
+    path: &Path,
+    override_name: Option<&str>,
+    iso_path: Option<&Path>,
+) -> Result<()> {
     let pack = mep1::load_pack(path)?;
     let display_name = override_name.unwrap_or(&pack.manifest.name);
     for entry in &pack.manifest.entries {
-        if entry.mode != EntryMode::Replace {
-            bail!(
-                "pack entry `{}` uses mode `patch`, which is not yet supported by `tgg skin install`",
-                entry.disc_path
-            );
-        }
         let slot = entry.disc_slot();
         if !tgg_mod::skins::is_slot(slot) {
             bail!(
@@ -160,10 +185,26 @@ fn install_pack(skins_file: &Path, path: &Path, override_name: Option<&str>) -> 
             );
         }
     }
-    for entry in &pack.manifest.entries {
-        let slot = entry.disc_slot();
-        let bytes = &pack.files[&entry.file];
-        let copy = store_skin_copy(bytes)?;
+
+    let has_patch = pack
+        .manifest
+        .entries
+        .iter()
+        .any(|e| e.mode == EntryMode::Patch);
+    let materialized: Vec<(String, Vec<u8>)> = if has_patch {
+        let iso = resolve_iso(iso_path)?;
+        mep1::materialize_pack_against_iso(&iso, &pack)?
+    } else {
+        pack.manifest
+            .entries
+            .iter()
+            .map(|e| (e.disc_path.clone(), pack.files[&e.file].clone()))
+            .collect()
+    };
+
+    for (disc_path, bytes) in materialized {
+        let slot = disc_path.trim_start_matches('/');
+        let copy = store_skin_copy(&bytes)?;
         tgg_mod::set_skin(skins_file, slot, &copy, display_name)?;
         println!("{display_name} replaces {slot} from the next start");
     }
@@ -285,8 +326,16 @@ fn run_pack(
     version: semver::Version,
     need: Vec<String>,
     previews_raw: Vec<String>,
+    patch_mode: bool,
+    iso_path: Option<&Path>,
     out: &Path,
 ) -> Result<()> {
+    let resolved_iso = if patch_mode {
+        Some(resolve_iso(iso_path)?)
+    } else {
+        None
+    };
+
     let mut entries = Vec::with_capacity(files.len());
     let mut file_map = BTreeMap::new();
     for spec in files {
@@ -299,15 +348,31 @@ fn run_pack(
             }
         };
         let bytes = std::fs::read(&src_path).with_context(|| src_path.display().to_string())?;
-        let rel = format!("files/{slot}");
-        entries.push(PackEntry {
-            disc_path: format!("/{slot}"),
-            mode: EntryMode::Replace,
-            file: rel.clone(),
-            sha256: None,
-            base_sha256: None,
-        });
-        file_map.insert(rel, bytes);
+        let disc_path = format!("/{slot}");
+        if let Some(iso) = &resolved_iso {
+            let vanilla = mep1::read_vanilla_from_iso(iso, &disc_path)?;
+            let base_sha256 = tgg_mod::package::sha256_hex(&vanilla);
+            let patch_bytes = mep1::create_zstd_patch(&vanilla, &bytes)?;
+            let rel = format!("files/{slot}.zst");
+            entries.push(PackEntry {
+                disc_path,
+                mode: EntryMode::Patch,
+                file: rel.clone(),
+                sha256: None,
+                base_sha256: Some(base_sha256),
+            });
+            file_map.insert(rel, patch_bytes);
+        } else {
+            let rel = format!("files/{slot}");
+            entries.push(PackEntry {
+                disc_path,
+                mode: EntryMode::Replace,
+                file: rel.clone(),
+                sha256: None,
+                base_sha256: None,
+            });
+            file_map.insert(rel, bytes);
+        }
     }
 
     let mut preview_manifest = BTreeMap::new();
