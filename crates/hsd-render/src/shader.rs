@@ -72,7 +72,7 @@ fn shader_source(material: &PreparedMaterial, output: ShaderOutput) -> String {
         );
         let source = match stage.source {
             StageSource::Reflection => {
-                "vec4f(normalize((globals.viewMatrix * vec4f(input.normal, 0.0)).xyz), 1.0)"
+                "vec4f(safeNormalize((globals.viewMatrix * vec4f(input.normal, 0.0)).xyz, vec3f(0.0, 0.0, 1.0)), 1.0)"
                     .to_owned()
             }
             StageSource::TexCoord(coordinate) => format!("vec4f(input.uv{coordinate}, 1.0, 1.0)"),
@@ -170,32 +170,39 @@ struct VertexOutput {{
   @location(1) lit0: vec3f,
   @location(2) lit1: vec3f,
 {stage_outputs}}}
+fn safeNormalize(v: vec3f, fallback: vec3f) -> vec3f {{
+  let lenSq = dot(v, v);
+  return select(fallback, v * inverseSqrt(lenSq), lenSq > 0.0);
+}}
 fn stageStq(index: u32, source: vec4f) -> vec3f {{
   let stage = material.stages[index];
   return vec3f(dot(stage.row0, source), dot(stage.row1, source), dot(stage.row2, source));
 }}
 // GX per-vertex lighting for HSD channels (state.c HSD_SetupChannelMode):
 // COLOR0 = clamp(material ambient * ambient light + sum(light * max(N.L, 0)));
-// COLOR1 = clamp(sum(light * max(N.L, 0) * x^2 / (k0 + (1 - k0) x^2))) with
+// COLOR1 = clamp(sum(light * (N.L >= 0) * x^2 / (k0 + (1 - k0) x^2))) with
 // x = max(N.H, 0) and k0 = shininess / 2 (lobj.c HSD_LObjSetup), where H is
 // the half-vector from the joint toward the light and camera (lobj.c:301).
+// Real GX hardware (GXSetChanCtrl) forces GX_DF_NONE whenever attn_fn == GX_AF_SPEC,
+// so COLOR1 gates on N.L >= 0 without multiplying specular by max(N.L, 0).
 fn gxLighting(input: VertexInput, output: ptr<function, VertexOutput>) {{
   var lit0 = material.ambient.rgb * globals.ambientLight.rgb;
   var lit1 = vec3f(0.0);
+  let normal = safeNormalize(input.normal, vec3f(0.0, 0.0, 1.0));
   let toCamera = globals.cameraPosition.xyz - material.jointPosition.xyz;
-  let cameraDirection = select(vec3f(0.0), normalize(toCamera), dot(toCamera, toCamera) > 0.0);
+  let cameraDirection = safeNormalize(toCamera, vec3f(0.0));
   let k0 = 0.5 * material.specular.w;
   for (var index = 0u; index < {HSD_MAX_LIGHTS}u; index++) {{
     let light = globals.lights[index];
-    let nDotL = dot(input.normal, light.toward.xyz);
+    let nDotL = dot(normal, light.toward.xyz);
     let diffuse = max(nDotL, 0.0);
     lit0 += light.color.rgb * (diffuse * light.color.w);
     let halfSum = light.toward.xyz + cameraDirection;
     if (light.toward.w > 0.5 && nDotL >= 0.0 && dot(halfSum, halfSum) > 0.0) {{
-      let x = max(dot(input.normal, normalize(halfSum)), 0.0);
+      let x = max(dot(normal, normalize(halfSum)), 0.0);
       let denominator = k0 + (1.0 - k0) * x * x;
       let attenuation = select(0.0, x * x / denominator, denominator > 0.0);
-      lit1 += light.color.rgb * (diffuse * attenuation);
+      lit1 += light.color.rgb * attenuation;
     }}
   }}
   (*output).lit0 = clamp(lit0, vec3f(0.0), vec3f(1.0));
@@ -299,8 +306,9 @@ fn tev_fragment_body(material: &PreparedMaterial) -> String {
 
 fn stage_inputs(lines: &mut Vec<String>, index: usize, stage: &PreparedStage) {
     lines.push(format!(
-        "var texel{index}: vec4f = textureSample(stageTexture{index}, stageSampler{index}, \
-         input.stq{index}.xy / input.stq{index}.z);"
+        "let stq{index} = input.stq{index};\n  \
+         let uv{index} = select(stq{index}.xy, stq{index}.xy / stq{index}.z, stq{index}.z != 0.0);\n  \
+         var texel{index}: vec4f = textureSample(stageTexture{index}, stageSampler{index}, uv{index});"
     ));
     let Some(program) = stage.custom_tev else {
         lines.push(format!("var stageRgb{index}: vec3f = texel{index}.rgb;"));
@@ -596,5 +604,23 @@ mod tests {
         assert_eq!(&values[12..16], &[1.0, 2.0, 3.0, 0.0]);
         assert_eq!(values[16 + 7], 7.0);
         assert_eq!(values[16 + 12], 0.5);
+    }
+
+    #[test]
+    fn gx_lighting_uses_df_none_for_specular_and_safe_guards() {
+        let mat = material(
+            vec![stage(
+                StageSource::Reflection,
+                HsdColorMap::Modulate,
+                HsdAlphaMap::Modulate,
+            )],
+            &[DIFFUSE],
+        );
+        let source = material_shader(&mat);
+        assert!(source.contains("lit1 += light.color.rgb * attenuation;"));
+        assert!(!source.contains("diffuse * attenuation"));
+        assert!(source.contains("safeNormalize(input.normal"));
+        assert!(source.contains("stq0.z != 0.0"));
+        validate(&mat);
     }
 }

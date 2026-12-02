@@ -777,9 +777,10 @@ impl HsdRenderer {
             size,
             rgba.len(),
         )?;
+        let gpu_rgba = crate::material::gpu_rgba_for_format(prepared.content.format, rgba);
         queue.write_texture(
             model.textures[index].as_image_copy(),
-            rgba,
+            &gpu_rgba,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(prepared.width * 4),
@@ -789,7 +790,7 @@ impl HsdRenderer {
         );
         // Keep the CPU copy current so a renderer rebuilt from this geometry
         // shows the edit too.
-        prepared.rgba.copy_from_slice(rgba);
+        prepared.rgba.copy_from_slice(&gpu_rgba);
         Ok(true)
     }
 
