@@ -62,7 +62,11 @@ pub fn tick(app: &mut App, tx: &mut rune::Tx) -> bool {
     let mut changed = app
         .companion
         .as_deref()
-        .is_some_and(crate::companion::Companion::take_dirty);
+        .is_some_and(crate::companion::Companion::take_dirty)
+        | app
+            .mep2
+            .as_deref()
+            .is_some_and(crate::mep2::Mep2Observer::take_dirty);
     if let Some(ack) = app
         .companion
         .as_deref()
@@ -80,11 +84,15 @@ pub fn tick(app: &mut App, tx: &mut rune::Tx) -> bool {
         app.tell(msg, true);
         changed = true;
     }
-    if let Some(events) = app
+    let mut events = app
         .companion
         .as_deref()
         .map(crate::companion::Companion::drain_events)
-    {
+        .unwrap_or_default();
+    if let Some(mep2) = app.mep2.as_deref() {
+        events.extend(mep2.drain_events());
+    }
+    if !events.is_empty() {
         let has_recorder = app
             .live_game()
             .is_some_and(|live| live.has_cap("replay_record"));

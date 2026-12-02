@@ -21,6 +21,7 @@ resolver = "2"
 [workspace.dependencies]
 gx-texture = "0.3"
 melee-pack = "0.1"
+melee-status = "0.2"
 tgg-hsd = "0.1"
 
 # No crate here needs `unsafe`; the parsers read untrusted files.

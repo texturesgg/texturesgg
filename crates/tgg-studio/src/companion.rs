@@ -70,6 +70,10 @@ pub enum Activity {
 }
 
 impl Activity {
+    pub(crate) fn parse_mep2(s: &str) -> Self {
+        Self::parse(s)
+    }
+
     fn parse(s: &str) -> Self {
         match s {
             "match" => Self::Match,
@@ -189,15 +193,54 @@ pub struct LiveMatch {
 
 impl LiveMatch {
     /// Human-readable stage name (prefers the game's registry name, falls back
-    /// to vanilla stage id or raw content id).
+    /// to canonical Melee stage metadata via `melee-status` or raw content id).
     pub fn display_stage(&self) -> String {
         if !self.stage_name.is_empty() {
             return self.stage_name.clone();
+        }
+        if let Some((_, name)) = self.stage_id.and_then(melee_status::stage_info) {
+            return name.to_owned();
         }
         if let Some(name) = self.stage_id.and_then(tgg_app::replays::stage_name) {
             return name.to_owned();
         }
         self.stage.clone()
+    }
+}
+
+impl From<melee_status::MatchState> for LiveMatch {
+    fn from(m: melee_status::MatchState) -> Self {
+        Self {
+            stage: m.stage.slug,
+            stage_name: m.stage.name.unwrap_or_default(),
+            stage_id: Some(m.stage.id),
+            match_kind: m.match_kind,
+            timer_secs: m.timer_secs,
+            time_limit: m.time_limit_secs.unwrap_or(0),
+            teams: m.teams,
+            paused: m.paused,
+            players: m.players.into_iter().map(LivePlayer::from).collect(),
+        }
+    }
+}
+
+impl From<melee_status::PlayerState> for LivePlayer {
+    fn from(p: melee_status::PlayerState) -> Self {
+        let kind = match p.kind {
+            melee_status::PlayerKind::Human => "human",
+            melee_status::PlayerKind::Cpu => "cpu",
+            melee_status::PlayerKind::Demo => "demo",
+        };
+        Self {
+            port: p.port,
+            kind: kind.to_owned(),
+            character: p.character.slug,
+            character_id: u8::try_from(p.character.id).ok(),
+            costume: p.costume,
+            stocks: u8::try_from(p.stocks).unwrap_or(u8::MAX),
+            percent: u32::from(p.percent),
+            team: p.team,
+        }
     }
 }
 
@@ -215,11 +258,20 @@ pub struct LivePlayer {
 
 impl LivePlayer {
     pub fn display_character(&self) -> String {
+        if let Some(name) = self
+            .character_id
+            .and_then(|id| melee_status::character_name(u16::from(id)))
+        {
+            return name.to_owned();
+        }
         if let Some(ch) = self.character_id.and_then(tgg_app::replays::character) {
             return ch.name().to_owned();
         }
         if let Some((_, slug)) = self.character.split_once('/') {
             return slug.to_owned();
+        }
+        if !self.character.is_empty() {
+            return self.character.clone();
         }
         format!("P{}", self.port)
     }
@@ -774,6 +826,11 @@ fn handle_client(
                             if msg.data.is_null() {
                                 live.match_state = None;
                                 changed = true;
+                            } else if let Ok(m) =
+                                serde_json::from_value::<melee_status::MatchState>(msg.data.clone())
+                            {
+                                live.match_state = Some(m.into());
+                                changed = true;
                             } else if let Ok(m) = serde_json::from_value::<WireMatch>(msg.data) {
                                 live.match_state = Some(m.into());
                                 changed = true;
@@ -789,7 +846,12 @@ fn handle_client(
             "event" => {
                 let ev = match msg.name.as_str() {
                     "match_ended" => {
-                        let summary = if msg.data.is_object()
+                        let summary = if let Ok(me) = serde_json::from_value::<
+                            melee_status::MatchEndedEvent,
+                        >(msg.data.clone())
+                        {
+                            me.match_state.map(LiveMatch::from)
+                        } else if msg.data.is_object()
                             && msg.data.as_object().is_some_and(|o| !o.is_empty())
                         {
                             serde_json::from_value::<WireMatch>(msg.data)

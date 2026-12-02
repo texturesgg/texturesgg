@@ -84,6 +84,8 @@ pub struct App {
     pub link: Option<crate::links::Link>,
     /// Two-way companion bridge to the running `tgg-melee` process.
     pub companion: Option<std::sync::Arc<crate::companion::Companion>>,
+    /// Passive read-only MEP-2 (`melee-status`) observer for any local Melee host.
+    pub mep2: Option<std::sync::Arc<crate::mep2::Mep2Observer>>,
     /// Override for live game state in tests and headless preview scenes.
     pub companion_override: Option<crate::companion::LiveState>,
 }
@@ -148,18 +150,28 @@ impl App {
             link: None,
             port_before: None,
             companion: None,
+            mep2: None,
             companion_override: None,
         }
     }
 
-    /// Live state reported by the running `tgg-melee` process via companion.
+    /// Live state reported by the running game: prefers Studio's launched
+    /// companion session (for interactive launcher controls), falling back to
+    /// any locally discovered read-only MEP-2 (`melee-status`) host.
     pub fn live_game(&self) -> Option<crate::companion::LiveState> {
         if let Some(state) = &self.companion_override {
             return Some(state.clone());
         }
-        self.companion
+        if let Some(state) = self
+            .companion
             .as_deref()
             .and_then(crate::companion::Companion::snapshot)
+        {
+            return Some(state);
+        }
+        self.mep2
+            .as_deref()
+            .and_then(crate::mep2::Mep2Observer::snapshot)
     }
 
     /// Change the settings here and, when persisting, on disk: read, change

@@ -18,6 +18,7 @@ mod keys;
 mod library;
 mod links;
 mod melee;
+mod mep2;
 mod mods;
 mod nav;
 mod newmod;
