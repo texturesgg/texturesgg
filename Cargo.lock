@@ -2180,6 +2180,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "melee-status"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb9a140e703d9260bbcf2e1c91e37c0383a9c31fb8807b29f66c0303e2361b7f"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4031,6 +4042,7 @@ dependencies = [
  "hsd-render",
  "image",
  "melee-dat",
+ "melee-status",
  "rune",
  "serde",
  "serde_json",

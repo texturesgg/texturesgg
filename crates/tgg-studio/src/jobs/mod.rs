@@ -179,6 +179,11 @@ pub fn setup(app: &mut crate::state::App, waker: Waker) {
     // crashed, and ask once whether a newer version is out (Settings turns
     // that off).
     if app.persist && !app.jobs.inline {
+        if app.mep2.is_none() {
+            app.mep2 = Some(std::sync::Arc::new(crate::mep2::Mep2Observer::start(
+                app.jobs.waker(),
+            )));
+        }
         if tgg_app::log::crashed_before() {
             crate::report::actions::open(app, true);
         }
