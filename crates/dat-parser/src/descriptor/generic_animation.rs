@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 
 use crate::descriptor::DescriptorParseError;
+use crate::descriptor::anim::AnimJoint;
 use crate::descriptor::aobj::{
     RawAObjDesc, RawAObjError, RawAObjLimits, RawAObjWork, parse_optional as parse_aobj,
 };
@@ -155,12 +156,11 @@ impl<'a> RawAnimJointGraph<'a> {
                     source_offset,
                 });
             }
-            descriptor(dat, source_offset, ANIM_JOINT_SIZE, "AnimJoint")?;
-            let child_offset = pointer(dat, source_offset, 0x00, "AnimJoint child")?;
-            let next_offset = pointer(dat, source_offset, 0x04, "AnimJoint next")?;
-            let aobj_offset = pointer(dat, source_offset, 0x08, "AnimJoint AObj")?;
-            let raw_flags = read_u32(dat, source_offset, 0x10, "AnimJoint")?;
-            let aobj = parse_aobj(dat, aobj_offset, aobj_limits(limits), &mut work.aobj)
+            let joint = AnimJoint::parse(dat, source_offset).map_err(material_descriptor_error)?;
+            let child_offset = joint.child_ptr;
+            let next_offset = joint.next_ptr;
+            let raw_flags = joint.flags;
+            let aobj = parse_aobj(dat, joint.aobj_ptr, aobj_limits(limits), &mut work.aobj)
                 .map_err(aobj_error)?;
 
             if let Some(next) = next_offset {
@@ -212,6 +212,10 @@ fn material_descriptor_error(error: DescriptorParseError) -> RawGenericAnimation
             source,
         } => {
             let resource = match (descriptor, field) {
+                ("AnimJoint", "child") => "AnimJoint child",
+                ("AnimJoint", "next") => "AnimJoint next",
+                ("AnimJoint", "aobj") => "AnimJoint AObj",
+                ("AnimJoint", "robj_anim") => "AnimJoint RObjAnim",
                 ("AObj", "fobj") => "AObj FObj",
                 ("AObj", "obj_id") => "AObj obj_id",
                 ("FObj", "next") => "FObj next",
@@ -226,58 +230,6 @@ fn material_descriptor_error(error: DescriptorParseError) -> RawGenericAnimation
         }
         error => RawGenericAnimationError::Descriptor(error),
     }
-}
-
-fn descriptor<'a>(
-    dat: &'a DatFile,
-    source_offset: u32,
-    size: usize,
-    resource: &'static str,
-) -> Result<&'a [u8], RawGenericAnimationError> {
-    dat.data_slice(source_offset, size)
-        .ok_or(RawGenericAnimationError::DescriptorOutOfBounds {
-            resource,
-            source_offset,
-        })
-}
-
-fn read_u32(
-    dat: &DatFile,
-    source_offset: u32,
-    relative_offset: u32,
-    resource: &'static str,
-) -> Result<u32, RawGenericAnimationError> {
-    let field_offset = source_offset.checked_add(relative_offset).ok_or(
-        RawGenericAnimationError::PointerFieldOverflow {
-            resource,
-            source_offset,
-        },
-    )?;
-    dat.read_u32(field_offset)
-        .ok_or(RawGenericAnimationError::DescriptorOutOfBounds {
-            resource,
-            source_offset,
-        })
-}
-
-fn pointer(
-    dat: &DatFile,
-    source_offset: u32,
-    relative_offset: u32,
-    resource: &'static str,
-) -> Result<Option<u32>, RawGenericAnimationError> {
-    let field_offset = source_offset.checked_add(relative_offset).ok_or(
-        RawGenericAnimationError::PointerFieldOverflow {
-            resource,
-            source_offset,
-        },
-    )?;
-    dat.resolve_pointer(field_offset)
-        .map_err(|source| RawGenericAnimationError::InvalidPointer {
-            resource,
-            field_offset,
-            source,
-        })
 }
 
 fn charge_path_components(

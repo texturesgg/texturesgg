@@ -19,8 +19,8 @@ pub const PIXELS: usize = 0x200;
 const DATA_SIZE: usize = 0x300;
 
 pub const SIZE: u32 = 8;
-pub const GREEN: [u8; 4] = [96, 224, 96, 255];
-pub const YELLOW: [u8; 4] = [248, 252, 48, 255];
+pub const GREEN: [u8; 4] = [99, 227, 99, 255];
+pub const YELLOW: [u8; 4] = [255, 255, 49, 255];
 
 /// The model's file, under the root name `Test_joint`.
 pub fn model() -> Vec<u8> {

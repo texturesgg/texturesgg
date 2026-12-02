@@ -23,12 +23,12 @@ orientation), and an evaluator given the camera's view
 
 ## Layout
 
-- `tgg-hsd` (re-exported as `dat_parser::raw`, with `DatFile` and its errors
-  at the crate root, plus `dobj`/`mobj`/`tobj`/`map_head` descriptors and
-  `gx::texture`): archive bytes, header, relocation, roots, externs, and core
-  descriptors.
-- `src/descriptor/`: parsers for serialized HSD descriptors.
-- `src/gx/`: GX display lists, vertex attributes, texture formats.
+- `tgg-hsd` (re-exported as `dat_parser::raw`, `dat_parser::gx`, `DatFile` and
+  its errors at the crate root, plus `jobj`/`dobj`/`pobj`/`mobj`/`tobj`/
+  `map_head`/`anim` descriptors): archive bytes, header, relocation, roots,
+  externs, GX display lists/vertices/textures, and HSD descriptors.
+- `src/descriptor/`: bounded traversal (`traversal/`) and borrowed animation
+  views (`animation.rs`, `aobj.rs`, `generic_animation.rs`) over `tgg-hsd`.
 - `src/math.rs`: matrix math shared by the semantic layers.
 - `src/hsd/`: scene construction (`scene/`), draw evaluation (`draw/`), a loaded `HsdSource` (`source.rs`), envelopes, PE and
   draw passes, color channels, texture coordinates, custom TEV, and animation.

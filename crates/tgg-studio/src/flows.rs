@@ -1254,7 +1254,7 @@ fn a_color_changed_in_the_colors_pane_shows_on_the_model_and_undoes() {
     let (mut rt, _iso, _data) = editing();
     assert_eq!(
         first_color(&rt),
-        [96, 224, 96, 255],
+        [99, 227, 99, 255],
         "the costume's green vertices"
     );
     let generation = rt.state.stage.shown.as_ref().expect("on stage").generation;
@@ -1268,10 +1268,10 @@ fn a_color_changed_in_the_colors_pane_shows_on_the_model_and_undoes() {
     rt.pointer_up(x + 400.0, y);
     rt.frame(FRAME);
     tap(&mut rt, "editor/pick/apply");
-    // Its vertices keep 5 bits of red, so full red reads back as 248.
+    // Hardware bit-replication maps full 5-bit red (31) back to 255.
     assert_eq!(
         first_color(&rt),
-        [248, 224, 96, 255],
+        [255, 227, 99, 255],
         "every vertex of that color changed, as the game reads it"
     );
     assert!(rt.state.editor.as_ref().expect("editing").modified());
@@ -1293,7 +1293,7 @@ fn a_color_changed_in_the_colors_pane_shows_on_the_model_and_undoes() {
         rt.state
             .notice
             .as_ref()
-            .is_some_and(|notice| notice.text.contains("#60E060 to #FFE060")),
+            .is_some_and(|notice| notice.text.contains("#63E363 to #FFE363")),
         "{:?}",
         rt.state.notice
     );
@@ -1301,7 +1301,7 @@ fn a_color_changed_in_the_colors_pane_shows_on_the_model_and_undoes() {
     command(&mut rt, 'z', false);
     assert_eq!(
         first_color(&rt),
-        [96, 224, 96, 255],
+        [99, 227, 99, 255],
         "undone, the list reads the green again"
     );
     assert!(!rt.state.editor.as_ref().expect("editing").modified());
@@ -1352,7 +1352,7 @@ fn cancelling_a_color_change_leaves_the_costume_alone() {
     rt.frame(FRAME);
     tap(&mut rt, "editor/pick/cancel");
     assert!(rt.find("editor/pick").is_none());
-    assert_eq!(first_color(&rt), [96, 224, 96, 255]);
+    assert_eq!(first_color(&rt), [99, 227, 99, 255]);
     assert!(!rt.state.editor.as_ref().expect("editing").modified());
 }
 

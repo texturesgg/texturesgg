@@ -12,7 +12,7 @@ use super::{
 };
 use crate::DatFile;
 use crate::descriptor::DescriptorParseError;
-use crate::descriptor::material_animation::{AObj, FObj, MatAnim, MatAnimJoint, TexAnim};
+use crate::descriptor::anim::{AObj, FObj, MatAnim, MatAnimJoint, TexAnim};
 
 impl LinkedDescriptor for MatAnim {
     const KIND: DescriptorKind = DescriptorKind::MatAnim;
@@ -118,7 +118,7 @@ pub fn walk_material_animation_tree(
             }
         };
         let material_animations =
-            parse_material_anim_list(dat, descriptor.material_anim_ptr, &mut budget, &mut issues);
+            parse_material_anim_list(dat, descriptor.mat_anim_ptr, &mut budget, &mut issues);
         let child_ptr = descriptor.child_ptr;
         let next_ptr = descriptor.next_ptr;
         let index = nodes.len();
@@ -157,9 +157,9 @@ fn parse_material_anim_list(
     descriptors
         .into_iter()
         .map(|descriptor| {
-            let animation = parse_animation(dat, descriptor.animation_ptr, budget, issues);
+            let animation = parse_animation(dat, descriptor.aobj_ptr, budget, issues);
             let texture_animations =
-                parse_texture_anim_list(dat, descriptor.texture_animation_ptr, budget, issues);
+                parse_texture_anim_list(dat, descriptor.tex_anim_ptr, budget, issues);
             SourceMatAnim {
                 descriptor,
                 animation,
@@ -182,7 +182,7 @@ fn parse_texture_anim_list(
     descriptors
         .into_iter()
         .map(|descriptor| {
-            let animation = parse_animation(dat, descriptor.animation_ptr, budget, issues);
+            let animation = parse_animation(dat, descriptor.aobj_ptr, budget, issues);
             SourceTexAnim {
                 descriptor,
                 animation,

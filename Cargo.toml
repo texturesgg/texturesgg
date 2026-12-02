@@ -20,7 +20,7 @@ resolver = "2"
 
 [workspace.dependencies]
 gx-texture = { git = "https://github.com/texturesgg/gx-texture", rev = "8db9aff26e9585c0a083aad99198125855f68adc" }
-tgg-hsd = { git = "https://github.com/texturesgg/tgg-hsd", rev = "07d016cd6708fb33e29e395db24bca53a3c992e0" }
+tgg-hsd = { git = "https://github.com/texturesgg/tgg-hsd", rev = "6a1a3310b4529e1ecd1d35f679268b422a4c6914" }
 
 # No crate here needs `unsafe`; the parsers read untrusted files.
 [workspace.lints.rust]

@@ -10,10 +10,10 @@ pub fn read_display_list(dat: &DatFile, pobj: &PObj) -> Vec<PrimitiveGroup> {
         return Vec::new();
     };
     let limits = HsdSceneLimits::default();
-    display_list::parse_display_list(
+    display_list::decode_display_list_limited(
         dat,
         offset,
-        pobj.display_list_size,
+        pobj.display_list_byte_len(),
         &pobj.attributes,
         DisplayListLimits {
             vertices: limits.max_vertices,

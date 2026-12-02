@@ -3978,7 +3978,7 @@ dependencies = [
 [[package]]
 name = "tgg-hsd"
 version = "0.1.0"
-source = "git+https://github.com/texturesgg/tgg-hsd?rev=07d016cd6708fb33e29e395db24bca53a3c992e0#07d016cd6708fb33e29e395db24bca53a3c992e0"
+source = "git+https://github.com/texturesgg/tgg-hsd?rev=6a1a3310b4529e1ecd1d35f679268b422a4c6914#6a1a3310b4529e1ecd1d35f679268b422a4c6914"
 dependencies = [
  "gx-texture",
  "thiserror 2.0.20",

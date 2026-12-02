@@ -3,11 +3,13 @@ use thiserror::Error;
 use super::fobj::{FObjEvaluationError, FObjEvaluator, FObjStreamF32};
 
 pub mod aobj_flags {
-    pub(crate) const REWINDED: u32 = 1 << 26;
-    pub(crate) const FIRST_PLAY: u32 = 1 << 27;
-    pub const NO_UPDATE: u32 = 1 << 28;
-    pub const LOOP: u32 = 1 << 29;
-    pub(crate) const NO_ANIM: u32 = 1 << 30;
+    use tgg_hsd::hsd::anim::aobj_flags as hsd;
+
+    pub(crate) const REWINDED: u32 = hsd::ANIM_REWINDED;
+    pub(crate) const FIRST_PLAY: u32 = hsd::FIRST_PLAY;
+    pub const NO_UPDATE: u32 = hsd::NO_UPDATE;
+    pub const LOOP: u32 = hsd::ANIM_LOOP;
+    pub(crate) const NO_ANIM: u32 = hsd::NO_ANIM;
 }
 
 #[derive(Clone, Debug)]

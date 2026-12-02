@@ -50,9 +50,9 @@ impl VertexColor {
         self.sites.len()
     }
 
-    /// Whether the format keeps alpha; RGB565 and RGB8 read as opaque.
+    /// Whether the format keeps alpha; RGB565, RGB8, and RGBX8 read as opaque.
     pub fn has_alpha(&self) -> bool {
-        !matches!(self.format, GxCompTypeClr::Rgb565 | GxCompTypeClr::Rgb8)
+        self.format.has_alpha()
     }
 }
 
@@ -167,7 +167,7 @@ fn surface(
             .iter()
             .flat_map(|group| &group.vertices)
         {
-            let Some(DirectColor { rgba, offset: site }) = vertex.color0 else {
+            let Some(DirectColor { rgba, offset: site }) = vertex.color0_direct else {
                 continue;
             };
             let index = *seen.entry((format as u32, rgba)).or_insert_with(|| {
@@ -258,8 +258,8 @@ mod tests {
                 textures: Vec::new(),
                 base: HsdChannelBase::Vertex,
                 vertex_colors: vec![
-                    color([96, 224, 96, 255], &VERTICES[..2]),
-                    color([248, 252, 48, 255], &VERTICES[2..]),
+                    color([99, 227, 99, 255], &VERTICES[..2]),
+                    color([255, 255, 49, 255], &VERTICES[2..]),
                 ],
                 material: Some(MaterialColors {
                     offset: MATERIAL,
@@ -297,7 +297,7 @@ mod tests {
         // The surface lists what the game reads back, not what was asked.
         assert_eq!(
             document.surfaces()[0].vertex_colors[0].rgba,
-            [0, 0, 248, 255]
+            [0, 0, 255, 255]
         );
         assert_eq!(document.surfaces()[0].vertex_colors[0].vertices(), 2);
         assert_eq!(document.bytes().len(), original.len());
@@ -307,7 +307,7 @@ mod tests {
         assert_eq!(document.bytes(), original);
         assert_eq!(
             document.surfaces()[0].vertex_colors[0].rgba,
-            [96, 224, 96, 255]
+            [99, 227, 99, 255]
         );
         assert!(!document.is_modified());
         assert_eq!(document.redo().unwrap().unwrap(), Undone::Colors);
@@ -324,10 +324,10 @@ mod tests {
         let colors = &document.surfaces()[0].vertex_colors;
         assert_eq!(
             colors[0].rgba,
-            [96, 224, 96, 255],
+            [99, 227, 99, 255],
             "green has equal red and blue"
         );
-        assert_eq!(colors[1].rgba, [48, 252, 248, 255]);
+        assert_eq!(colors[1].rgba, [49, 255, 255, 255]);
         document.undo();
         assert!(!document.can_undo(), "one step");
         assert_eq!(data(&document, VERTICES[2], 2), YELLOW);
@@ -352,7 +352,7 @@ mod tests {
     fn an_unchanged_color_and_unknown_targets_leave_no_step() {
         let mut document = document();
         document
-            .recolor_vertices(&[color_id(0, 0)], [96, 224, 96, 255])
+            .recolor_vertices(&[color_id(0, 0)], [99, 227, 99, 255])
             .unwrap();
         assert!(!document.can_undo() && !document.is_modified());
         assert!(matches!(
