@@ -187,7 +187,8 @@ cargo build --release -p tgg-cli          # the tgg binary, in target/release/tg
 - `hsd-render`, `melee-dat`, `dat-edit` and the crates below them build for
   `wasm32-unknown-unknown`; the site runs them. Use rayon freely in app-only
   crates; in crates the site builds, keep a serial path behind
-  `cfg(target_family = "wasm")`, as `gx_texture::encode` does.
+  `cfg(target_family = "wasm")` (as `dat-edit` does with `gx-texture`'s
+  `parallel` feature).
 - Crates on crates.io are permanent. The site pins the published versions
   (0.2.0), so a change it needs means a new release, which the owner
   publishes.

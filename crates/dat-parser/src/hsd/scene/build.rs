@@ -1407,10 +1407,10 @@ mod tests {
                 tobj(0x200, Some(4), 6),
                 Some(TextureReadError::ImageOutOfBounds { offset: 4 }),
             ),
-            // GX_TF_C14X2, which the codec has no decoder for.
+            // Unassigned GXTexFmt value.
             (
-                tobj(0x300, Some(0), 10),
-                Some(UnsupportedTextureFormat(10).into()),
+                tobj(0x300, Some(0), 7),
+                Some(UnsupportedTextureFormat(7).into()),
             ),
             (tobj(0x400, None, 6), Some(TextureReadError::NoImageData)),
         ];

@@ -19,7 +19,7 @@ name = "extract-textures"
 path = "src/bin/extract_textures.rs"
 
 [dependencies]
-gx-texture = { version = "0.2.0", path = "../gx-texture" }
+gx-texture.workspace = true
 hal-dat-raw = { version = "0.2.0", path = "../hal-dat-raw" }
 thiserror = "2"
 
