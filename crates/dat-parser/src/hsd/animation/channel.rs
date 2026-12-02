@@ -1,4 +1,5 @@
 use super::super::scene::HsdTransform;
+use tgg_hsd::hsd::anim::joint_track;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum HsdAnimationChannel {
@@ -16,15 +17,15 @@ pub enum HsdAnimationChannel {
 impl HsdAnimationChannel {
     pub fn from_joint_object_type(value: u8) -> Option<Self> {
         match value {
-            1 => Some(Self::RotationX),
-            2 => Some(Self::RotationY),
-            3 => Some(Self::RotationZ),
-            5 => Some(Self::TranslationX),
-            6 => Some(Self::TranslationY),
-            7 => Some(Self::TranslationZ),
-            8 => Some(Self::ScaleX),
-            9 => Some(Self::ScaleY),
-            10 => Some(Self::ScaleZ),
+            joint_track::ROTX => Some(Self::RotationX),
+            joint_track::ROTY => Some(Self::RotationY),
+            joint_track::ROTZ => Some(Self::RotationZ),
+            joint_track::TRAX => Some(Self::TranslationX),
+            joint_track::TRAY => Some(Self::TranslationY),
+            joint_track::TRAZ => Some(Self::TranslationZ),
+            joint_track::SCAX => Some(Self::ScaleX),
+            joint_track::SCAY => Some(Self::ScaleY),
+            joint_track::SCAZ => Some(Self::ScaleZ),
             _ => None,
         }
     }
@@ -66,8 +67,8 @@ pub enum HsdJointChannel {
 impl HsdJointChannel {
     pub fn from_joint_object_type(value: u8) -> Option<Self> {
         match value {
-            11 => Some(Self::Node),
-            12 => Some(Self::Branch),
+            joint_track::NODE => Some(Self::Node),
+            joint_track::BRANCH => Some(Self::Branch),
             value => HsdAnimationChannel::from_joint_object_type(value).map(Self::Transform),
         }
     }

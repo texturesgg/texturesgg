@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use super::{
     DatFile, DescriptorParseError,
-    material_animation::{AObj, FObj},
+    anim::{AObj, FObj},
 };
 
 #[derive(Clone, Debug)]
@@ -144,8 +144,8 @@ fn parse_fobjs<'a>(
             length: descriptor.data_length,
             start_frame_bits: descriptor.start_frame_bits,
             object_type: descriptor.track_type,
-            frac_value: descriptor.value_flag,
-            frac_slope: descriptor.tangent_flag,
+            frac_value: descriptor.frac_value,
+            frac_slope: descriptor.frac_slope,
             reserved: descriptor.reserved,
             packed_data,
         });

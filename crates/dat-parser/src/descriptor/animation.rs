@@ -1,16 +1,19 @@
-//! Loss-aware serialized FigaTree and FObj descriptors.
+//! Loss-aware serialized FigaTree and FObj descriptors backed by `tgg-hsd`.
 //!
-//! This module owns bounded pointer traversal and preserves serialized values and
-//! archive-local provenance. It does not assign receiver semantics or evaluate
-//! packed FObj operations.
+//! This module retains borrowed packed FObj slices and archive-local provenance
+//! for `HsdJointPoseEvaluator`, delegating binary parsing and relocation checks
+//! to [`tgg_hsd::hsd::anim::FigaTree`].
 
 use crate::{DatFile, DatPointerError};
+use tgg_hsd::hsd::anim::{
+    FigaTree, FigaTreeError, FigaTreeLimits, MAX_FIGA_NODES, MAX_FIGA_TRACKS as HSD_MAX_FIGA_TRACKS,
+};
 use thiserror::Error;
 
 pub const FIGA_TREE_SIZE: usize = 0x14;
 pub const FIGA_TRACK_SIZE: usize = 0x0c;
-pub const MAX_FIGA_COUNT_LIST_ENTRIES: usize = 1_024;
-pub const MAX_FIGA_TRACKS: usize = 16_384;
+pub const MAX_FIGA_COUNT_LIST_ENTRIES: usize = MAX_FIGA_NODES;
+pub const MAX_FIGA_TRACKS: usize = HSD_MAX_FIGA_TRACKS;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RawFigaTreeLimits {
@@ -59,24 +62,10 @@ pub struct RawFObjTrack<'a> {
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RawFigaTreeError {
-    #[error("FigaTree descriptor range overflows")]
-    DescriptorRangeOverflow,
-    #[error("FigaTree descriptor is out of bounds")]
-    DescriptorOutOfBounds,
-    #[error("FigaTree {resource} pointer field overflows")]
-    PointerFieldOverflow { resource: &'static str },
-    #[error("FigaTree {resource} pointer at data offset {field_offset:#x} is invalid: {source}")]
+    #[error("FigaTree data is out of bounds")]
+    OutOfBounds,
+    #[error("FigaTree pointer at data offset {field_offset:#x} is invalid: {source}")]
     InvalidPointer {
-        resource: &'static str,
-        field_offset: u32,
-        #[source]
-        source: DatPointerError,
-    },
-    #[error(
-        "FObj packed-data pointer at data offset {field_offset:#x} is invalid for count-list ordinal {count_list_ordinal}: {source}"
-    )]
-    InvalidTrackPointer {
-        count_list_ordinal: usize,
         field_offset: u32,
         #[source]
         source: DatPointerError,
@@ -95,16 +84,28 @@ pub enum RawFigaTreeError {
         resource: &'static str,
         limit: usize,
     },
-    #[error("FigaTree track count overflows")]
-    TrackCountOverflow,
-    #[error("FigaTree track descriptor byte count overflows")]
-    TrackDescriptorBytesOverflow,
-    #[error("FigaTree track descriptors are out of bounds")]
-    TrackDescriptorsOutOfBounds,
-    #[error("FObj packed-data range overflows for count-list ordinal {count_list_ordinal}")]
-    PackedDataRangeOverflow { count_list_ordinal: usize },
-    #[error("FObj packed data is out of bounds for count-list ordinal {count_list_ordinal}")]
-    PackedDataOutOfBounds { count_list_ordinal: usize },
+}
+
+impl From<FigaTreeError> for RawFigaTreeError {
+    fn from(error: FigaTreeError) -> Self {
+        match error {
+            FigaTreeError::OutOfBounds => Self::OutOfBounds,
+            FigaTreeError::Pointer { offset, source } => Self::InvalidPointer {
+                field_offset: offset,
+                source,
+            },
+            FigaTreeError::UnterminatedNodeList => Self::UnterminatedTrackCounts,
+            FigaTreeError::InvalidNodeCount { index, value } => Self::NegativeTrackCount {
+                count_list_ordinal: index,
+                value,
+            },
+            FigaTreeError::LimitExceeded { kind, limit } => Self::ResourceLimit {
+                resource: kind,
+                limit,
+            },
+            _ => Self::OutOfBounds,
+        }
+    }
 }
 
 impl<'a> RawFigaTree<'a> {
@@ -117,149 +118,44 @@ impl<'a> RawFigaTree<'a> {
         source_offset: u32,
         limits: RawFigaTreeLimits,
     ) -> Result<Self, RawFigaTreeError> {
-        let tree_start = source_offset as usize;
-        let tree_end = tree_start
-            .checked_add(FIGA_TREE_SIZE)
-            .ok_or(RawFigaTreeError::DescriptorRangeOverflow)?;
-        let tree = dat
-            .data
-            .get(tree_start..tree_end)
-            .ok_or(RawFigaTreeError::DescriptorOutOfBounds)?;
-
-        let tree_type = read_u32_be(tree, 0).expect("bounded FigaTree type");
-        let flags = read_u32_be(tree, 4).expect("bounded FigaTree flags");
-        let end_frame = f32::from_bits(read_u32_be(tree, 8).expect("bounded FigaTree end frame"));
-        let nodes_field = source_offset
-            .checked_add(0x0c)
-            .ok_or(RawFigaTreeError::PointerFieldOverflow { resource: "nodes" })?;
-        let tracks_field = source_offset
-            .checked_add(0x10)
-            .ok_or(RawFigaTreeError::PointerFieldOverflow { resource: "tracks" })?;
-        let nodes_offset = resolve_pointer(dat, "nodes", nodes_field)?;
-        let tracks_offset = resolve_pointer(dat, "tracks", tracks_field)?;
-
-        let mut track_counts = Vec::new();
-        let mut terminated = false;
-        for &raw in dat.data.get(nodes_offset as usize..).unwrap_or_default() {
-            let value = raw as i8;
-            if value == -1 {
-                terminated = true;
-                break;
-            }
-            if value < 0 {
-                return Err(RawFigaTreeError::NegativeTrackCount {
-                    count_list_ordinal: track_counts.len(),
-                    value,
-                });
-            }
-            if track_counts.len() >= limits.max_count_list_entries {
-                return Err(RawFigaTreeError::ResourceLimit {
-                    resource: "count-list entry",
-                    limit: limits.max_count_list_entries,
-                });
-            }
-            track_counts.push(value);
-        }
-        if !terminated {
-            return Err(RawFigaTreeError::UnterminatedTrackCounts);
-        }
-
-        let track_count = track_counts.iter().try_fold(0usize, |sum, &count| {
-            sum.checked_add(count as usize)
-                .ok_or(RawFigaTreeError::TrackCountOverflow)
-        })?;
-        if track_count > limits.max_tracks {
-            return Err(RawFigaTreeError::ResourceLimit {
-                resource: "track",
-                limit: limits.max_tracks,
-            });
-        }
-        let descriptors_len = track_count
-            .checked_mul(FIGA_TRACK_SIZE)
-            .ok_or(RawFigaTreeError::TrackDescriptorBytesOverflow)?;
-        let descriptors_end = (tracks_offset as usize)
-            .checked_add(descriptors_len)
-            .ok_or(RawFigaTreeError::TrackDescriptorBytesOverflow)?;
-        dat.data
-            .get(tracks_offset as usize..descriptors_end)
-            .ok_or(RawFigaTreeError::TrackDescriptorsOutOfBounds)?;
-
-        let mut tracks = Vec::with_capacity(track_count);
-        let mut descriptor_index = 0usize;
-        for (count_list_ordinal, count) in track_counts.iter().copied().enumerate() {
-            for _ in 0..count {
-                let descriptor_offset = tracks_offset as usize + descriptor_index * FIGA_TRACK_SIZE;
-                let descriptor = &dat.data[descriptor_offset..descriptor_offset + FIGA_TRACK_SIZE];
-                let length = read_u16_be(descriptor, 0).expect("bounded FObj length");
-                let start_frame = read_u16_be(descriptor, 2).expect("bounded FObj start");
-                let packed_field = u32::try_from(descriptor_offset)
-                    .ok()
-                    .and_then(|offset| offset.checked_add(8))
-                    .ok_or(RawFigaTreeError::PackedDataRangeOverflow { count_list_ordinal })?;
-                let packed_data_offset =
-                    dat.resolve_required_pointer(packed_field)
-                        .map_err(|source| RawFigaTreeError::InvalidTrackPointer {
-                            count_list_ordinal,
-                            field_offset: packed_field,
-                            source,
-                        })?;
-                let packed_end = (packed_data_offset as usize)
-                    .checked_add(length as usize)
-                    .ok_or(RawFigaTreeError::PackedDataRangeOverflow { count_list_ordinal })?;
-                let packed_data = dat
-                    .data
-                    .get(packed_data_offset as usize..packed_end)
-                    .ok_or(RawFigaTreeError::PackedDataOutOfBounds { count_list_ordinal })?;
-                tracks.push(RawFObjTrack {
-                    count_list_ordinal,
-                    descriptor_offset: descriptor_offset as u32,
-                    packed_data_offset,
-                    length,
-                    start_frame,
-                    object_type: descriptor[4],
-                    frac_value: descriptor[5],
-                    frac_slope: descriptor[6],
-                    reserved: descriptor[7],
-                    packed_data,
-                });
-                descriptor_index += 1;
-            }
-        }
-
-        Ok(Self {
+        let parsed = FigaTree::parse_with_limits(
+            dat,
             source_offset,
-            tree_type,
-            flags,
-            end_frame,
-            nodes_offset,
-            tracks_offset,
-            track_counts,
+            FigaTreeLimits {
+                max_nodes: limits.max_count_list_entries,
+                max_tracks: limits.max_tracks,
+            },
+        )?;
+        let tracks = parsed
+            .tracks
+            .into_iter()
+            .map(|track| {
+                let packed_data = track
+                    .packed_data(dat)
+                    .ok_or(RawFigaTreeError::OutOfBounds)?;
+                Ok(RawFObjTrack {
+                    count_list_ordinal: track.node_index,
+                    descriptor_offset: track.descriptor_offset,
+                    packed_data_offset: track.packed_data_offset,
+                    length: track.length,
+                    start_frame: track.start_frame,
+                    object_type: track.track_type,
+                    frac_value: track.frac_value,
+                    frac_slope: track.frac_slope,
+                    reserved: track.reserved,
+                    packed_data,
+                })
+            })
+            .collect::<Result<Vec<_>, RawFigaTreeError>>()?;
+        Ok(Self {
+            source_offset: parsed.offset,
+            tree_type: parsed.tree_type,
+            flags: parsed.flags,
+            end_frame: parsed.end_frame,
+            nodes_offset: parsed.nodes_offset,
+            tracks_offset: parsed.tracks_offset,
+            track_counts: parsed.track_counts.into_iter().map(|c| c as i8).collect(),
             tracks,
         })
     }
-}
-
-fn resolve_pointer(
-    dat: &DatFile,
-    resource: &'static str,
-    field_offset: u32,
-) -> Result<u32, RawFigaTreeError> {
-    dat.resolve_required_pointer(field_offset)
-        .map_err(|source| RawFigaTreeError::InvalidPointer {
-            resource,
-            field_offset,
-            source,
-        })
-}
-
-fn read_u16_be(bytes: &[u8], offset: usize) -> Option<u16> {
-    Some(u16::from_be_bytes(
-        bytes.get(offset..offset + 2)?.try_into().ok()?,
-    ))
-}
-
-fn read_u32_be(bytes: &[u8], offset: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(
-        bytes.get(offset..offset + 4)?.try_into().ok()?,
-    ))
 }

@@ -41,7 +41,7 @@ pub fn import_file(app: &mut App, texture: usize, path: &Path) {
 
 /// Replace `texture` with `png`, named `name`, saying how faithfully.
 pub fn import_png(app: &mut App, texture: usize, name: &str, png: &[u8]) {
-    let Some(size) = size_of(app, texture) else {
+    let Some(_) = size_of(app, texture) else {
         return;
     };
     // The size comes from the header, so a wrong-sized image is turned away
@@ -54,12 +54,15 @@ pub fn import_png(app: &mut App, texture: usize, name: &str, png: &[u8]) {
         Ok(dimensions) => dimensions,
         Err(error) => return app.tell(format!("Couldn't read {name}: {error}"), true),
     };
-    if (width, height) != size {
+    let (Ok(w), Ok(h)) = (u16::try_from(width), u16::try_from(height)) else {
         return app.tell(
-            format!(
-                "{name} is {width}×{height}; this texture is {}×{}.",
-                size.0, size.1
-            ),
+            format!("{name} is {width}×{height}; GX textures must be at most 1024×1024."),
+            true,
+        );
+    };
+    if w == 0 || h == 0 || w > 1024 || h > 1024 {
+        return app.tell(
+            format!("{name} is {width}×{height}; GX textures must be 1×1 to 1024×1024."),
             true,
         );
     }
@@ -70,8 +73,11 @@ pub fn import_png(app: &mut App, texture: usize, name: &str, png: &[u8]) {
         Ok(image) => image.to_rgba8(),
         Err(error) => return app.tell(format!("Couldn't read {name}: {error}"), true),
     };
-    match actions::import(app, texture, image.as_raw()) {
-        Ok(edit) => app.tell(format!("Imported {name}: {}", fidelity(&edit, size)), false),
+    match actions::import_resized(app, texture, w, h, image.as_raw()) {
+        Ok(edit) => app.tell(
+            format!("Imported {name}: {}", fidelity(&edit, (width, height))),
+            false,
+        ),
         Err(error) => app.tell(format!("Couldn't import {name}: {error}"), true),
     }
 }

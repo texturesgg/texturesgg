@@ -182,7 +182,10 @@ impl<'a> SceneBuilder<'a> {
                         rotation: source_joint.jobj.rotation,
                         translation: source_joint.jobj.translation,
                     },
-                    inverse_bind_transform: source_joint.jobj.inverse_bind_transform(self.dat)?,
+                    inverse_bind_transform: source_joint
+                        .jobj
+                        .inverse_bind_rows(self.dat)?
+                        .map(crate::math::Mat4::from_row_major_3x4),
                     display_objects,
                 });
             }
@@ -304,7 +307,7 @@ impl<'a> SceneBuilder<'a> {
         )?;
         self.display_list_bytes = checked_budget(
             self.display_list_bytes,
-            source.display_list_size,
+            source.display_list_byte_len(),
             self.limits.max_display_list_bytes,
             "display-list byte",
         )?;
@@ -318,10 +321,10 @@ impl<'a> SceneBuilder<'a> {
             .max_vertex_attribute_decodes
             .saturating_sub(self.vertex_attribute_decodes);
         let primitive_groups = match source.display_list_offset {
-            Some(offset) => display_list::parse_display_list(
+            Some(offset) => display_list::decode_display_list_limited(
                 self.dat,
                 offset,
-                source.display_list_size,
+                source.display_list_byte_len(),
                 &source.attributes,
                 display_list::DisplayListLimits {
                     vertices: remaining_vertices,
@@ -395,7 +398,7 @@ impl<'a> SceneBuilder<'a> {
 
         let binding = if source.has_envelope() {
             let entries = source
-                .envelope_entries_limited(
+                .parse_envelopes(
                     self.dat,
                     self.limits.max_envelopes.saturating_sub(self.envelopes),
                     self.limits
@@ -413,6 +416,9 @@ impl<'a> SceneBuilder<'a> {
                     pobj::EnvelopeParseError::Weights { .. } => HsdSceneError::LimitExceeded {
                         resource: "envelope weight",
                         limit: self.limits.max_envelope_weights,
+                    },
+                    _ => HsdSceneError::InvalidData {
+                        context: "envelope parse error",
                     },
                 })?;
             let entry_count = entries.len();

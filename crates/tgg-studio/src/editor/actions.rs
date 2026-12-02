@@ -145,23 +145,45 @@ pub fn select_picked(app: &mut App, textures: &[Vec<HsdTextureSourceId>], tx: &m
     app.tell(text, false);
 }
 
-/// Replace `texture`'s pixels with the RGBA8 image `rgba`, its size: one undo
-/// step, shown on the model and in the panes. A CI texture that owns its
-/// palette gets one rebuilt for the new pixels; otherwise they map to the
-/// colors it has.
-pub fn import(app: &mut App, texture: usize, rgba: &[u8]) -> Result<TextureEdit, String> {
+/// Replace `texture`'s pixels with the RGBA8 image `rgba` of dimensions
+/// `width`×`height`: one undo step, shown on the model and in the panes.
+/// Same-size imports patch in place; resized imports rebuild the archive via
+/// `tgg-hsd` and reload the 3D scene.
+pub fn import_resized(
+    app: &mut App,
+    texture: usize,
+    width: u16,
+    height: u16,
+    rgba: &[u8],
+) -> Result<TextureEdit, String> {
     let Some(document) = &mut app.editor else {
         return Err("no costume is open".into());
     };
     let Ok(open) = &mut document.listing.document else {
         return Err("its textures couldn't be read".into());
     };
+    let old_size = open.textures().get(texture).map(|t| (t.width, t.height));
     let edit = open
-        .import(TextureIndex(texture), rgba)
+        .import_resized(TextureIndex(texture), width, height, rgba)
         .map_err(|error| error.to_string())?;
-    show_pixels(app, texture, &edit.decoded);
+    if old_size == Some((width, height)) {
+        show_pixels(app, texture, &edit.decoded);
+    } else {
+        let bytes = open.bytes().to_vec();
+        reload_rebuilt(app, &bytes);
+    }
     super::draft::keep(app);
     Ok(edit)
+}
+
+fn reload_rebuilt(app: &mut App, bytes: &[u8]) {
+    if let Some(document) = &mut app.editor {
+        document.thumbnails = pictures(&document.listing);
+        super::colors::read(document);
+    }
+    if let Err(problem) = stage::replace(app, bytes) {
+        app.tell(problem, true);
+    }
 }
 
 /// Show `texture`'s pixels after an edit: every decoded use on the model,
@@ -222,6 +244,11 @@ fn step(app: &mut App, back: bool) {
             if let Err(problem) = stage::replace(app, &bytes) {
                 app.tell(problem, true);
             }
+        }
+        // A resized texture rebuilt the archive: refresh thumbnails, colors, and model.
+        Some(Ok(Undone::Archive)) => {
+            let bytes = open.bytes().to_vec();
+            reload_rebuilt(app, &bytes);
         }
     }
     super::draft::keep(app);

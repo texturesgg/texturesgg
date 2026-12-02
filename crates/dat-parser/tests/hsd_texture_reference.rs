@@ -383,9 +383,8 @@ fn texture_attribute_availability_tracks_decoding_not_default_zero_values() {
     let groups = [PrimitiveGroup {
         primitive_type: GxPrimitiveType::Triangles,
         vertices: vec![RawVertex {
-            indices: vec![0, 0],
-            color0: None,
-            color1: None,
+            tex_coord_idx: [Some(0), Some(0), None, None, None, None, None, None],
+            ..Default::default()
         }],
     }];
     let decoded = decode_primitives(&dat, &attributes, &groups);

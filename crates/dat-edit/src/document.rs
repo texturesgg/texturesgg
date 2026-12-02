@@ -21,14 +21,15 @@ use crate::color::{self, DocumentSurface, MaterialColor};
 use crate::texture::{TexturePatch, TexturePatchError, patch_palette, patch_texture, writable};
 use dat_parser::descriptor::tobj::{ImageDesc, TlutDesc};
 use dat_parser::gx::display_list::encode_direct_color;
-use dat_parser::gx::texture::TextureReadError;
-use dat_parser::gx::texture::decode_texture;
+use dat_parser::gx::texture::{TextureReadError, decode_palette, decode_texture};
 use dat_parser::hsd::scene::{HsdScene, HsdSceneError, HsdTextureSourceId, TlutDescId};
 use dat_parser::hsd::texture_animation::texture_animations;
 use dat_parser::raw::header::DATA_SECTION_OFFSET;
 use dat_parser::{DatFile, DatParseError};
 use gx_texture::{PaletteFormat, TexelRect, TextureFormat};
 use std::collections::{BTreeMap, HashSet, VecDeque};
+use tgg_hsd::hsd::edit::{EditError, ImagePalette, replace_images};
+use tgg_hsd::raw::graph::{BlockGraph, SerializeError};
 use thiserror::Error;
 
 /// A texture's position in [`TextureDocument::textures`].
@@ -90,6 +91,12 @@ pub enum DocumentError {
     UnknownColor(VertexColorId),
     #[error("surface {0} has no material")]
     NoMaterial(usize),
+    #[error("the DAT's extern table could not be read: {0}")]
+    Extern(#[from] tgg_hsd::DatExternError),
+    #[error("the texture edit could not be applied: {0}")]
+    Edit(#[from] EditError),
+    #[error("the edited DAT could not be serialized: {0}")]
+    Serialize(#[from] SerializeError),
 }
 
 /// What an import did with a CI texture's palette.
@@ -196,6 +203,9 @@ pub enum Undone {
     Texture(Restored),
     /// Vertex or material colors; [`TextureDocument::surfaces`] has them.
     Colors,
+    /// The archive was rebuilt (e.g. a resized texture); reload textures,
+    /// surfaces, and the 3D scene from [`TextureDocument::bytes`].
+    Archive,
 }
 
 /// A texture's pixels after an undo or redo, for the caller to redraw.
@@ -210,14 +220,18 @@ pub struct Restored {
 /// steps. A 256x256 CMPR step keeps 64 KiB (before and after).
 const HISTORY_BYTES: usize = 64 << 20;
 
-/// One undoable edit: the data bytes it changed, before and after. A
-/// texture's pixels, and its palette when the edit rebuilt it; or colors.
+/// One undoable edit: either in-place byte diffs or a full archive rebuild.
 struct Step {
     /// Identifies the document state this step produces.
     id: u64,
     /// The texture edited; `None` for an edit to colors.
     texture: Option<usize>,
-    changes: Vec<Change>,
+    kind: StepKind,
+}
+
+enum StepKind {
+    InPlace(Vec<Change>),
+    Rebuild { before: Vec<u8>, after: Vec<u8> },
 }
 
 struct Change {
@@ -229,10 +243,13 @@ struct Change {
 
 impl Step {
     fn size(&self) -> usize {
-        self.changes
-            .iter()
-            .map(|change| change.before.len() + change.after.len())
-            .sum()
+        match &self.kind {
+            StepKind::InPlace(changes) => changes
+                .iter()
+                .map(|change| change.before.len() + change.after.len())
+                .sum(),
+            StepKind::Rebuild { before, after } => before.len() + after.len(),
+        }
     }
 }
 
@@ -308,72 +325,8 @@ impl TextureDocument {
         inspect: impl FnOnce(&DatFile, &HsdScene) -> T,
     ) -> Result<(Self, T), DocumentError> {
         let dat = DatFile::parse(&file)?;
-        let scene = HsdScene::from_dat(&dat)?;
-        let drawn = scene.textures.iter().filter_map(|texture| {
-            let image = &texture.image;
-            let data_offset = image.data_offset?;
-            let format = TextureFormat::try_from(image.format).ok()?;
-            Some((texture.id, data_offset, image.width, image.height, format))
-        });
-        let animations = texture_animations(&dat, &scene);
-        let drawn_ids: HashSet<HsdTextureSourceId> =
-            scene.textures.iter().map(|texture| texture.id).collect();
-        // Frames the scene never draws, read from their own image descriptors.
-        let frames: Vec<_> = animations
-            .iter()
-            .flat_map(|animation| &animation.frames)
-            .filter(|id| !drawn_ids.contains(id))
-            .filter_map(|&id| {
-                let image = ImageDesc::parse(&dat, id.image.0).ok()?;
-                let format = TextureFormat::try_from(image.format).ok()?;
-                Some((id, image.data_ptr?, image.width, image.height, format))
-            })
-            .collect();
-        let (mut textures, undrawn) = group(drawn, frames);
-        // Where each drawn pair's texture is, to size-check stand-ins.
-        let holder = |id: &HsdTextureSourceId, textures: &[DocumentTexture]| {
-            textures
-                .iter()
-                .find(|texture| texture.uses.contains(id))
-                .map(|texture| (texture.width, texture.height, texture.format))
-        };
-        let shapes: Vec<_> = animations
-            .iter()
-            .map(|animation| animation.base.and_then(|base| holder(&base, &textures)))
-            .collect();
-        for (texture, undrawn) in textures.iter_mut().zip(&undrawn) {
-            let shape = (texture.width, texture.height, texture.format);
-            for (animation, base_shape) in animations.iter().zip(&shapes) {
-                let reads =
-                    |id: &HsdTextureSourceId| texture.uses.contains(id) || undrawn.contains(id);
-                let Some(frame) = animation.frames.iter().position(reads) else {
-                    continue;
-                };
-                let entry = texture.frame.get_or_insert_with(|| AnimationFrame {
-                    frame,
-                    frames: animation.frames.len(),
-                    sources: Vec::new(),
-                    replaces: Vec::new(),
-                });
-                if frame < entry.frame {
-                    entry.frame = frame;
-                    entry.frames = animation.frames.len();
-                }
-                for id in animation.frames.iter().filter(|id| undrawn.contains(id)) {
-                    if !entry.sources.contains(id) {
-                        entry.sources.push(*id);
-                    }
-                }
-                if let Some(base) = animation.base
-                    && *base_shape == Some(shape)
-                    && !entry.replaces.contains(&base)
-                {
-                    entry.replaces.push(base);
-                }
-            }
-        }
+        let (scene, textures, surfaces) = build_index(&dat)?;
         let inspected = inspect(&dat, &scene);
-        let surfaces = color::surfaces(&dat, &scene, &textures);
         Ok((Self::new(file, dat, textures, surfaces), inspected))
     }
 
@@ -529,21 +482,41 @@ impl TextureDocument {
     /// Undo the latest edit, returning what it put back.
     pub fn undo(&mut self) -> Option<Result<Undone, DocumentError>> {
         let step = self.history.undo.pop_back()?;
-        self.roll_back(&step.changes);
-        let texture = step.texture;
+        let outcome = match &step.kind {
+            StepKind::InPlace(changes) => {
+                self.roll_back(changes);
+                self.restored(step.texture)
+            }
+            StepKind::Rebuild { before, .. } => self.reload_archive(before.clone()),
+        };
         self.history.redo.push(step);
-        Some(self.restored(texture))
+        Some(outcome)
     }
 
     /// Redo the latest undone edit, returning what it put back.
     pub fn redo(&mut self) -> Option<Result<Undone, DocumentError>> {
         let step = self.history.redo.pop()?;
-        for change in &step.changes {
-            self.copy_in(change.data_offset, &change.after);
-        }
-        let texture = step.texture;
+        let outcome = match &step.kind {
+            StepKind::InPlace(changes) => {
+                for change in changes {
+                    self.copy_in(change.data_offset, &change.after);
+                }
+                self.restored(step.texture)
+            }
+            StepKind::Rebuild { after, .. } => self.reload_archive(after.clone()),
+        };
         self.history.undo.push_back(step);
-        Some(self.restored(texture))
+        Some(outcome)
+    }
+
+    fn reload_archive(&mut self, bytes: Vec<u8>) -> Result<Undone, DocumentError> {
+        let dat = DatFile::parse(&bytes)?;
+        let (_, textures, surfaces) = build_index(&dat)?;
+        self.file = bytes;
+        self.dat = dat;
+        self.textures = textures;
+        self.surfaces = surfaces;
+        Ok(Undone::Archive)
     }
 
     fn restored(&mut self, texture: Option<usize>) -> Result<Undone, DocumentError> {
@@ -599,7 +572,7 @@ impl TextureDocument {
             self.history.push(Step {
                 id: 0,
                 texture,
-                changes,
+                kind: StepKind::InPlace(changes),
             });
         }
     }
@@ -747,6 +720,126 @@ impl TextureDocument {
                 Ok(edit)
             }
         }
+    }
+
+    /// Replace a texture with a new RGBA8 image of arbitrary dimensions
+    /// (`width`×`height`). Same-size imports use the fast in-place path;
+    /// resized imports rebuild the archive via [`tgg_hsd::raw::BlockGraph`]
+    /// and [`tgg_hsd::hsd::edit::replace_image`], updating every descriptor
+    /// that shares the texture's pixel data.
+    pub fn import_resized(
+        &mut self,
+        texture: TextureIndex,
+        width: u16,
+        height: u16,
+        rgba: &[u8],
+    ) -> Result<TextureEdit, DocumentError> {
+        let entry = self.texture(texture.0)?.clone();
+        if (width, height) == (entry.width, entry.height) {
+            return self.import(texture, rgba);
+        }
+        self.owns_its_pixels(texture.0)?;
+        let descriptors = entry.descriptors();
+        let first = descriptors
+            .first()
+            .copied()
+            .ok_or(DocumentError::UnknownUse {
+                texture,
+                usage: UseIndex(0),
+            })?;
+
+        let mut graph = BlockGraph::from_dat(&self.dat)?;
+        let image_offsets: Vec<u32> = descriptors.iter().map(|id| id.image.0).collect();
+        let locked_colors;
+        let (palette, locked_outcome) = if entry.format.palette_entries().is_some() {
+            match self.rebuildable_palette(texture) {
+                Ok(tlut_id) => {
+                    let tlut =
+                        TlutDesc::parse(&self.dat, tlut_id.0).map_err(TexturePatchError::from)?;
+                    let pal_fmt =
+                        PaletteFormat::try_from(tlut.format).map_err(TexturePatchError::from)?;
+                    (
+                        ImagePalette::Rebuild {
+                            tlut_desc_offset: tlut_id.0,
+                            format: pal_fmt,
+                            max_colors: None,
+                        },
+                        None,
+                    )
+                }
+                Err(lock) => {
+                    let tlut_id = first.palette.ok_or(TexturePatchError::NoPaletteData {
+                        descriptor: TlutDescId(0),
+                    })?;
+                    let tlut =
+                        TlutDesc::parse(&self.dat, tlut_id.0).map_err(TexturePatchError::from)?;
+                    locked_colors = decode_palette(&self.dat, &tlut).map_err(|source| {
+                        TexturePatchError::UnreadablePalette {
+                            descriptor: tlut_id,
+                            source,
+                        }
+                    })?;
+                    (
+                        ImagePalette::Existing(&locked_colors),
+                        Some(PaletteOutcome::Kept(lock)),
+                    )
+                }
+            }
+        } else {
+            (ImagePalette::None, None)
+        };
+
+        let replaced = replace_images(
+            &mut graph,
+            &image_offsets,
+            rgba,
+            width,
+            height,
+            entry.format,
+            palette,
+        )?;
+        let palette_outcome = if replaced.palette_block.is_some() {
+            Some(PaletteOutcome::Rebuilt {
+                colors: replaced.palette_colors,
+            })
+        } else {
+            locked_outcome
+        };
+
+        let after = graph.to_bytes()?;
+        let new_dat = DatFile::parse(&after)?;
+        let (_, new_textures, new_surfaces) = build_index(&new_dat)?;
+        let before = std::mem::replace(&mut self.file, after.clone());
+        self.dat = new_dat;
+        self.textures = new_textures;
+        self.surfaces = new_surfaces;
+        self.history.push(Step {
+            id: 0,
+            texture: Some(texture.0),
+            kind: StepKind::Rebuild { before, after },
+        });
+
+        let new_entry = self.texture(texture.0)?;
+        let byte_len = new_entry
+            .format
+            .data_size(new_entry.width, new_entry.height)
+            .unwrap_or(0);
+        let tile = new_entry.format.block_size();
+        let blocks = usize::from(new_entry.width).div_ceil(tile.width)
+            * usize::from(new_entry.height).div_ceil(tile.height);
+        let patch = TexturePatch {
+            data_offset: new_entry.data_offset,
+            bytes: self
+                .dat
+                .data_slice(new_entry.data_offset, byte_len)
+                .unwrap_or_default()
+                .to_vec(),
+            blocks,
+            changed_blocks: blocks,
+        };
+        let mut edit = self.edit_report(texture.0, 0, rgba, None, patch)?;
+        edit.palette = palette_outcome;
+        Ok(edit)
     }
 
     fn rebuild_palette(
@@ -902,6 +995,77 @@ impl TextureDocument {
             source,
         })
     }
+}
+
+/// Build the scene, texture list, and surface list from a parsed `DatFile`.
+fn build_index(
+    dat: &DatFile,
+) -> Result<(HsdScene, Vec<DocumentTexture>, Vec<DocumentSurface>), DocumentError> {
+    let scene = HsdScene::from_dat(dat)?;
+    let drawn = scene.textures.iter().filter_map(|texture| {
+        let image = &texture.image;
+        let data_offset = image.data_offset?;
+        let format = TextureFormat::try_from(image.format).ok()?;
+        Some((texture.id, data_offset, image.width, image.height, format))
+    });
+    let animations = texture_animations(dat, &scene);
+    let drawn_ids: HashSet<HsdTextureSourceId> =
+        scene.textures.iter().map(|texture| texture.id).collect();
+    // Frames the scene never draws, read from their own image descriptors.
+    let frames: Vec<_> = animations
+        .iter()
+        .flat_map(|animation| &animation.frames)
+        .filter(|id| !drawn_ids.contains(id))
+        .filter_map(|&id| {
+            let image = ImageDesc::parse(dat, id.image.0).ok()?;
+            let format = TextureFormat::try_from(image.format).ok()?;
+            Some((id, image.data_ptr?, image.width, image.height, format))
+        })
+        .collect();
+    let (mut textures, undrawn) = group(drawn, frames);
+    // Where each drawn pair's texture is, to size-check stand-ins.
+    let holder = |id: &HsdTextureSourceId, textures: &[DocumentTexture]| {
+        textures
+            .iter()
+            .find(|texture| texture.uses.contains(id))
+            .map(|texture| (texture.width, texture.height, texture.format))
+    };
+    let shapes: Vec<_> = animations
+        .iter()
+        .map(|animation| animation.base.and_then(|base| holder(&base, &textures)))
+        .collect();
+    for (texture, undrawn) in textures.iter_mut().zip(&undrawn) {
+        let shape = (texture.width, texture.height, texture.format);
+        for (animation, base_shape) in animations.iter().zip(&shapes) {
+            let reads = |id: &HsdTextureSourceId| texture.uses.contains(id) || undrawn.contains(id);
+            let Some(frame) = animation.frames.iter().position(reads) else {
+                continue;
+            };
+            let entry = texture.frame.get_or_insert_with(|| AnimationFrame {
+                frame,
+                frames: animation.frames.len(),
+                sources: Vec::new(),
+                replaces: Vec::new(),
+            });
+            if frame < entry.frame {
+                entry.frame = frame;
+                entry.frames = animation.frames.len();
+            }
+            for id in animation.frames.iter().filter(|id| undrawn.contains(id)) {
+                if !entry.sources.contains(id) {
+                    entry.sources.push(*id);
+                }
+            }
+            if let Some(base) = animation.base
+                && *base_shape == Some(shape)
+                && !entry.replaces.contains(&base)
+            {
+                entry.replaces.push(base);
+            }
+        }
+    }
+    let surfaces = color::surfaces(dat, &scene, &textures);
+    Ok((scene, textures, surfaces))
 }
 
 /// A descriptor pair and the image data it reads: data offset, width,
@@ -1399,5 +1563,97 @@ mod tests {
             })
         ));
         assert!(!document.is_modified());
+    }
+
+    #[test]
+    fn import_resized_rebuilds_via_block_graph_and_undoes_cleanly() {
+        use tgg_hsd::hsd::Material;
+        use tgg_hsd::hsd::edit::{
+            DObjSpec, JObjSpec, MObjSpec, TObjSpec, add_dobj, add_image, add_jobj, add_material,
+            add_mobj, add_tobj,
+        };
+        use tgg_hsd::raw::graph::BlockGraph;
+
+        let mut graph = BlockGraph::new();
+        let initial_rgba: Vec<u8> = (0..16).flat_map(|_| [10, 20, 30, 255]).collect();
+        let (img_blk, _) = add_image(
+            &mut graph,
+            &initial_rgba,
+            4,
+            4,
+            gx_texture::TextureFormat::Rgba8,
+            None,
+        )
+        .unwrap();
+        let tobj_blk = add_tobj(
+            &mut graph,
+            &TObjSpec {
+                image: Some(img_blk),
+                ..Default::default()
+            },
+        );
+        let mat_blk = add_material(&mut graph, &Material::default());
+        let mobj_blk = add_mobj(
+            &mut graph,
+            &MObjSpec {
+                tobj: Some(tobj_blk),
+                material: Some(mat_blk),
+                ..Default::default()
+            },
+        );
+        let dobj_blk = add_dobj(
+            &mut graph,
+            &DObjSpec {
+                mobj: Some(mobj_blk),
+                ..Default::default()
+            },
+        );
+        let jobj_blk = add_jobj(
+            &mut graph,
+            &JObjSpec {
+                dobj: Some(dobj_blk),
+                ..Default::default()
+            },
+        );
+        graph.set_root("Test_joint", jobj_blk, 0);
+        let original = graph.to_bytes().unwrap();
+
+        let mut doc = TextureDocument::open(original.clone()).unwrap();
+        assert_eq!(doc.textures().len(), 1);
+        assert_eq!((doc.textures()[0].width, doc.textures()[0].height), (4, 4));
+
+        let resized_rgba: Vec<u8> = (0..64).flat_map(|_| [200, 100, 50, 255]).collect();
+        let edit = doc
+            .import_resized(TextureIndex(0), 8, 8, &resized_rgba)
+            .unwrap();
+        assert_eq!(edit.lossy_texels, 0);
+        assert_eq!((doc.textures()[0].width, doc.textures()[0].height), (8, 8));
+        assert_eq!(
+            doc.pixels(TextureIndex(0), UseIndex(0)).unwrap(),
+            resized_rgba
+        );
+        assert!(doc.is_modified());
+
+        // Resizing back down reuses the exclusive texel leaf block in-place (no bloat).
+        let shrunk = doc
+            .import_resized(TextureIndex(0), 4, 4, &initial_rgba)
+            .unwrap();
+        assert_eq!(shrunk.lossy_texels, 0);
+        assert_eq!(doc.bytes().len(), original.len());
+
+        assert_eq!(doc.undo().unwrap().unwrap(), Undone::Archive);
+        assert_eq!((doc.textures()[0].width, doc.textures()[0].height), (8, 8));
+        assert_eq!(doc.undo().unwrap().unwrap(), Undone::Archive);
+        assert_eq!((doc.textures()[0].width, doc.textures()[0].height), (4, 4));
+        assert_eq!(doc.bytes(), original);
+        assert!(!doc.is_modified());
+
+        assert_eq!(doc.redo().unwrap().unwrap(), Undone::Archive);
+        assert_eq!((doc.textures()[0].width, doc.textures()[0].height), (8, 8));
+        assert_eq!(
+            doc.pixels(TextureIndex(0), UseIndex(0)).unwrap(),
+            resized_rgba
+        );
+        assert!(doc.is_modified());
     }
 }
