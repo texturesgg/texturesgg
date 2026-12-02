@@ -577,6 +577,9 @@ impl From<crate::descriptor::map_head::MapHeadError> for HsdSceneError {
             MapHeadError::GeneralPointCountExceedsData => Self::InvalidData {
                 context: "stage general-point count exceeds its data table",
             },
+            _ => Self::InvalidData {
+                context: "stage map_head error",
+            },
         }
     }
 }

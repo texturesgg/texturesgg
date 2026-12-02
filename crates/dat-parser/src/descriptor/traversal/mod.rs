@@ -3,7 +3,7 @@ pub mod material_animation;
 use core::fmt;
 use std::collections::HashSet;
 
-use hal_dat_raw::DatFile;
+use tgg_hsd::DatFile;
 
 use crate::descriptor::{DescriptorParseError, dobj::DObj, jobj::JObj, pobj::PObj, tobj::TObj};
 

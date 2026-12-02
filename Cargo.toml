@@ -5,7 +5,6 @@ repository = "https://github.com/texturesgg/texturesgg"
 
 [workspace]
 members = [
-  "crates/hal-dat-raw",
   "crates/gc-iso",
   "crates/dat-parser",
   "crates/melee-dat",
@@ -20,7 +19,8 @@ members = [
 resolver = "2"
 
 [workspace.dependencies]
-gx-texture = { git = "https://github.com/texturesgg/gx-texture", rev = "bb0758ece59d1f6deaab11b8f1b2e45c8b7c439b" }
+gx-texture = { git = "https://github.com/texturesgg/gx-texture", rev = "8db9aff26e9585c0a083aad99198125855f68adc" }
+tgg-hsd = { git = "https://github.com/texturesgg/tgg-hsd", rev = "d0600c8d13ed3fb32e249d80b3842b89a93a824f" }
 
 # No crate here needs `unsafe`; the parsers read untrusted files.
 [workspace.lints.rust]

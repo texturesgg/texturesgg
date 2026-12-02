@@ -4,5 +4,5 @@ pub mod hsd;
 pub mod math;
 
 /// Raw DAT archive primitives (bytes, header, relocation, roots, externs).
-pub use hal_dat_raw as raw;
-pub use hal_dat_raw::{DatExternError, DatFile, DatParseError, DatPointerError, DatResource};
+pub use tgg_hsd::raw;
+pub use tgg_hsd::{DatExternError, DatFile, DatParseError, DatPointerError, DatResource};

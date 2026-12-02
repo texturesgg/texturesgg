@@ -23,8 +23,10 @@ orientation), and an evaluator given the camera's view
 
 ## Layout
 
-- `hal-dat-raw` (re-exported as `dat_parser::raw`, with `DatFile` and its errors
-  at the crate root): archive bytes, header, relocation, roots, externs.
+- `tgg-hsd` (re-exported as `dat_parser::raw`, with `DatFile` and its errors
+  at the crate root, plus `dobj`/`mobj`/`tobj`/`map_head` descriptors and
+  `gx::texture`): archive bytes, header, relocation, roots, externs, and core
+  descriptors.
 - `src/descriptor/`: parsers for serialized HSD descriptors.
 - `src/gx/`: GX display lists, vertex attributes, texture formats.
 - `src/math.rs`: matrix math shared by the semantic layers.

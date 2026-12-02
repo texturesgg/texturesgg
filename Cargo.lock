@@ -977,7 +977,7 @@ name = "dat-parser"
 version = "0.2.0"
 dependencies = [
  "gx-texture",
- "hal-dat-raw",
+ "tgg-hsd",
  "thiserror 2.0.20",
 ]
 
@@ -1517,15 +1517,11 @@ dependencies = [
 [[package]]
 name = "gx-texture"
 version = "0.3.0"
-source = "git+https://github.com/texturesgg/gx-texture?rev=bb0758ece59d1f6deaab11b8f1b2e45c8b7c439b#bb0758ece59d1f6deaab11b8f1b2e45c8b7c439b"
+source = "git+https://github.com/texturesgg/gx-texture?rev=8db9aff26e9585c0a083aad99198125855f68adc#8db9aff26e9585c0a083aad99198125855f68adc"
 dependencies = [
  "rayon",
  "thiserror 2.0.20",
 ]
-
-[[package]]
-name = "hal-dat-raw"
-version = "0.2.0"
 
 [[package]]
 name = "half"
@@ -3976,6 +3972,15 @@ dependencies = [
  "tgg-mod",
  "ureq",
  "zip",
+]
+
+[[package]]
+name = "tgg-hsd"
+version = "0.1.0"
+source = "git+https://github.com/texturesgg/tgg-hsd?rev=d0600c8d13ed3fb32e249d80b3842b89a93a824f#d0600c8d13ed3fb32e249d80b3842b89a93a824f"
+dependencies = [
+ "gx-texture",
+ "thiserror 2.0.20",
 ]
 
 [[package]]

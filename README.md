@@ -12,7 +12,6 @@ and write texture and color edits back in place.
 
 ```text
 crates/
-  hal-dat-raw/   HSD DAT archives: bytes, relocation, roots
   gc-iso/        GameCube disc images: read a file, replace a file
   dat-parser/    HSD descriptors, scenes, draw evaluation, animation
   melee-dat/     Melee on top of dat-parser: fighters, stages, their animation
@@ -26,9 +25,9 @@ crates/
   tgg-studio/    The desktop app, on Rune
 ```
 
-The first seven are libraries; all but tgg-mod are published on crates.io
-(the GX texture codec lives in the standalone MIT
-[`gx-texture`](https://github.com/texturesgg/gx-texture) repository).
+The first six are libraries (the GX texture codec and raw HSD archive engine
+live in the standalone MIT [`gx-texture`](https://github.com/texturesgg/gx-texture)
+and [`tgg-hsd`](https://github.com/texturesgg/tgg-hsd) repositories).
 Each has a README that says what it owns and what it leaves to the others.
 
 - [`docs/DAT_LAYERING_ARCHITECTURE.md`](docs/DAT_LAYERING_ARCHITECTURE.md): how
