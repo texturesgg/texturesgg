@@ -1518,7 +1518,8 @@ dependencies = [
 [[package]]
 name = "gx-texture"
 version = "0.3.0"
-source = "git+https://github.com/texturesgg/gx-texture?rev=8db9aff26e9585c0a083aad99198125855f68adc#8db9aff26e9585c0a083aad99198125855f68adc"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba3507cb7e878c7797754ffcba22462b169c90ec408fe5cccf2fa41c52c510b9"
 dependencies = [
  "rayon",
  "thiserror 2.0.20",
@@ -3978,7 +3979,8 @@ dependencies = [
 [[package]]
 name = "tgg-hsd"
 version = "0.1.0"
-source = "git+https://github.com/texturesgg/tgg-hsd?rev=6a1a3310b4529e1ecd1d35f679268b422a4c6914#6a1a3310b4529e1ecd1d35f679268b422a4c6914"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "066a06ee5102a2ed82813bd9caff573dd2fe3475f18dcacc317fe23e5500042a"
 dependencies = [
  "gx-texture",
  "thiserror 2.0.20",
@@ -3989,6 +3991,7 @@ name = "tgg-mod"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "gc-iso",
  "object",
  "semver",
  "serde",
@@ -3996,6 +3999,7 @@ dependencies = [
  "sha2",
  "tar",
  "tempfile",
+ "tgg-hsd",
  "thiserror 2.0.20",
  "ureq",
  "zip",

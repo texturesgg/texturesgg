@@ -1,22 +1,26 @@
-//! `tgg skin`: the skins tgg.skins loads into tgg-melee (`skins.json`,
-//! [`tgg_mod::skins`]).
+//! `tgg skin`: manage skins in `skins.json`, package MEP-1 asset packs
+//! (`pack.json`), and run clean-room MEP-1 cosmetic-safety verification.
 
-use anyhow::{Context, Result};
-use clap::Subcommand;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use tgg_mod::Verdict;
+
+use anyhow::{Context, Result, bail};
+use clap::Subcommand;
+use tgg_mod::mep1::{
+    self, AssetPackManifest, EntryMode, PackEntry, PackVerification, SafetyVerdict,
+};
 
 #[derive(Subcommand)]
 pub enum SkinCommand {
-    /// Use a skin file (a .dat like PlMrNr.dat or PlMrNr-red.dat) in place of
-    /// the game file it's for. tgg keeps a copy.
+    /// Install a skin (.dat/.usd) or a MEP-1 asset pack (directory or .zip with
+    /// pack.json) into skins.json. tgg keeps a copy.
     Install {
         file: PathBuf,
         /// The game file it replaces [default: from its name, so PlMrNr.dat for
-        /// PlMrNr-red.dat]
+        /// PlMrNr-red.dat]. Ignored for MEP-1 packs.
         #[arg(long = "for", value_name = "GAME_FILE")]
         game_file: Option<String>,
-        /// The name it shows [default: its file name]
+        /// The name it shows [default: its file name or pack name]
         #[arg(long)]
         name: Option<String>,
     },
@@ -27,12 +31,47 @@ pub enum SkinCommand {
         /// The game file, like PlMrNr.dat
         game_file: String,
     },
-    /// Say whether a costume only changes looks, which means it also shows
-    /// in netplay.
+    /// Check whether a .dat/.usd file or MEP-1 asset pack is cosmetic-safe
+    /// (Tier A costumes + Tier B stages/effects/HUD).
     Check {
+        /// A .dat/.usd file, or a MEP-1 pack directory / .zip containing pack.json
         file: PathBuf,
+        /// The game file a single .dat replaces [default: from its name]
         #[arg(long = "for", value_name = "GAME_FILE")]
         game_file: Option<String>,
+        /// Clean-room .mep1 fingerprint bundle (verifies without a Melee ISO)
+        #[arg(long, value_name = "BUNDLE")]
+        bundle: Option<PathBuf>,
+        /// Clean NTSC 1.02 Melee ISO [default: configured `tgg config iso`]
+        #[arg(long, value_name = "ISO")]
+        iso: Option<PathBuf>,
+    },
+    /// Build a MEP-1 asset pack (.zip with pack.json) from .dat/.usd files.
+    Pack {
+        /// Input files (`PlFxNr.dat` or `PlFxNr.dat=path/to/custom.dat`)
+        #[arg(required = true)]
+        files: Vec<String>,
+        /// Pack identifier, e.g. `author.crimson-fox`
+        #[arg(long)]
+        id: String,
+        /// Display name, e.g. `Crimson Fox`
+        #[arg(long)]
+        name: String,
+        /// Author name (may be repeated)
+        #[arg(long = "author", required = true)]
+        authors: Vec<String>,
+        /// SemVer version
+        #[arg(long, default_value = "1.0.0")]
+        version: semver::Version,
+        /// Optional capability keys (`gameplay-override`, `extended-slots`, `hd-textures`)
+        #[arg(long = "need")]
+        need: Vec<String>,
+        /// Optional preview image (`role=path`, e.g. `csp=csp.webp`)
+        #[arg(long = "preview")]
+        previews: Vec<String>,
+        /// Output .zip path
+        #[arg(short, long, value_name = "OUT_ZIP")]
+        out: PathBuf,
     },
 }
 
@@ -44,24 +83,11 @@ pub fn run(command: SkinCommand) -> Result<()> {
             game_file,
             name,
         } => {
-            let game_file = game_file_or_guess(game_file, &file)?;
-            let bytes = std::fs::read(&file).with_context(|| file.display().to_string())?;
-            // tgg's own copy, so the original can move
-            let library = tgg_mod::default_data_dir().join("tgg").join("skins");
-            let copy = library.join(format!("{}.dat", tgg_mod::package::sha256_hex(&bytes)));
-            std::fs::create_dir_all(&library)
-                .and_then(|()| std::fs::write(&copy, &bytes))
-                .with_context(|| copy.display().to_string())?;
-            let name = name.unwrap_or_else(|| stem(&file));
-            tgg_mod::set_skin(&skins_file, &game_file, &copy, &name)?;
-            println!("{name} replaces {game_file} from the next start");
-            if !loader_installed() {
-                println!(
-                    "tgg.skins loads them. Install it with tgg mod install {}",
-                    tgg_mod::skins::LOADER
-                );
+            if mep1::is_pack_path(&file) {
+                install_pack(&skins_file, &file, name.as_deref())
+            } else {
+                install_single(&skins_file, &file, game_file, name)
             }
-            Ok(())
         }
         SkinCommand::List => {
             let skins = tgg_mod::skins(&skins_file)?;
@@ -81,22 +107,250 @@ pub fn run(command: SkinCommand) -> Result<()> {
             }
             Ok(())
         }
-        SkinCommand::Check { file, game_file } => {
-            let game_file = game_file_or_guess(game_file, &file)?;
-            let port = tgg_mod::installed_ports(&crate::paths::ports()?)?
-                .into_iter()
-                .find(|port| port.current)
-                .context("tgg-melee isn't installed. Run tgg port install")?;
-            let iso = crate::config::iso()?;
-            match tgg_mod::costume_verdict(&port, &iso, &game_file, &file)? {
-                Verdict::LooksOnly => println!("Only changes looks, so it shows in netplay too"),
-                Verdict::Counts(why) => println!(
-                    "Changes more than looks ({why}), so it only shows offline. Netplay shows the normal costume."
-                ),
-                Verdict::NotACostume => println!("{game_file} isn't a costume"),
-            }
-            Ok(())
+        SkinCommand::Check {
+            file,
+            game_file,
+            bundle,
+            iso,
+        } => run_check(&file, game_file, bundle.as_deref(), iso.as_deref()),
+        SkinCommand::Pack {
+            files,
+            id,
+            name,
+            authors,
+            version,
+            need,
+            previews,
+            out,
+        } => run_pack(files, id, name, authors, version, need, previews, &out),
+    }
+}
+
+fn install_single(
+    skins_file: &Path,
+    file: &Path,
+    game_file: Option<String>,
+    name: Option<String>,
+) -> Result<()> {
+    let game_file = game_file_or_guess(game_file, file)?;
+    let bytes = std::fs::read(file).with_context(|| file.display().to_string())?;
+    let copy = store_skin_copy(&bytes)?;
+    let name = name.unwrap_or_else(|| stem(file));
+    tgg_mod::set_skin(skins_file, &game_file, &copy, &name)?;
+    println!("{name} replaces {game_file} from the next start");
+    remind_loader();
+    Ok(())
+}
+
+fn install_pack(skins_file: &Path, path: &Path, override_name: Option<&str>) -> Result<()> {
+    let pack = mep1::load_pack(path)?;
+    let display_name = override_name.unwrap_or(&pack.manifest.name);
+    for entry in &pack.manifest.entries {
+        if entry.mode != EntryMode::Replace {
+            bail!(
+                "pack entry `{}` uses mode `patch`, which is not yet supported by `tgg skin install`",
+                entry.disc_path
+            );
         }
+        let slot = entry.disc_slot();
+        if !tgg_mod::skins::is_slot(slot) {
+            bail!(
+                "pack entry `{}` is not a root disc file slot",
+                entry.disc_path
+            );
+        }
+    }
+    for entry in &pack.manifest.entries {
+        let slot = entry.disc_slot();
+        let bytes = &pack.files[&entry.file];
+        let copy = store_skin_copy(bytes)?;
+        tgg_mod::set_skin(skins_file, slot, &copy, display_name)?;
+        println!("{display_name} replaces {slot} from the next start");
+    }
+    remind_loader();
+    Ok(())
+}
+
+fn store_skin_copy(bytes: &[u8]) -> Result<PathBuf> {
+    let library = tgg_mod::default_data_dir().join("tgg").join("skins");
+    let copy = library.join(format!("{}.dat", tgg_mod::package::sha256_hex(bytes)));
+    std::fs::create_dir_all(&library)
+        .and_then(|()| std::fs::write(&copy, bytes))
+        .with_context(|| copy.display().to_string())?;
+    Ok(copy)
+}
+
+fn remind_loader() {
+    if !loader_installed() {
+        println!(
+            "tgg.skins loads them. Install it with tgg mod install {}",
+            tgg_mod::skins::LOADER
+        );
+    }
+}
+
+fn run_check(
+    path: &Path,
+    game_file: Option<String>,
+    bundle_path: Option<&Path>,
+    iso_path: Option<&Path>,
+) -> Result<()> {
+    if mep1::is_pack_path(path) {
+        let pack = mep1::load_pack(path)?;
+        let report = if let Some(bp) = bundle_path {
+            let bundle = mep1::load_bundle(bp)?;
+            mep1::verify_pack_against_bundle(&bundle, &pack)
+        } else {
+            let iso = resolve_iso(iso_path)?;
+            mep1::verify_pack_against_iso(&iso, &pack)?
+        };
+        print_pack_report(&pack.manifest, &report);
+        return Ok(());
+    }
+
+    let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
+    let (label, verdict) = if let Some(bp) = bundle_path {
+        let bundle = mep1::load_bundle(bp)?;
+        if let Some(slot) = game_file {
+            (
+                slot.clone(),
+                mep1::verify_dat_against_bundle(&bundle, &slot, &bytes),
+            )
+        } else if let Ok(slot) = game_file_of(path)
+            && bundle.get(&slot).is_some()
+        {
+            (
+                slot.clone(),
+                mep1::verify_dat_against_bundle(&bundle, &slot, &bytes),
+            )
+        } else {
+            match bundle.verify_by_roots(&bytes) {
+                Some((matched_stem, v)) => (format!("{matched_stem} (auto-matched)"), v),
+                None => (path.display().to_string(), SafetyVerdict::NotApplicable),
+            }
+        }
+    } else {
+        let slot = game_file_or_guess(game_file, path)?;
+        let iso = resolve_iso(iso_path)?;
+        (
+            slot.clone(),
+            mep1::verify_dat_against_iso(&iso, &slot, &bytes)?,
+        )
+    };
+    print_single_verdict(&label, &verdict);
+    Ok(())
+}
+
+fn print_single_verdict(label: &str, verdict: &SafetyVerdict) {
+    match verdict {
+        SafetyVerdict::Cosmetic => {
+            println!("{label}: Cosmetic-safe (MEP-1) — safe for online play");
+        }
+        SafetyVerdict::Gameplay { reason, path } => match path {
+            Some(node) => {
+                println!("{label}: Gameplay-affecting (MEP-1: {reason} at {node}) — offline only")
+            }
+            None => println!("{label}: Gameplay-affecting (MEP-1: {reason}) — offline only"),
+        },
+        SafetyVerdict::NotApplicable => {
+            println!("{label}: Not applicable to MEP-1 verification");
+        }
+    }
+}
+
+fn print_pack_report(manifest: &AssetPackManifest, report: &PackVerification) {
+    println!(
+        "Pack {} v{} ({})",
+        manifest.name, manifest.version, manifest.id
+    );
+    for entry in &report.entries {
+        print!("  ");
+        print_single_verdict(&entry.disc_path, &entry.verdict);
+    }
+    if report.is_cosmetic() {
+        println!("Overall: Cosmetic-safe (MEP-1)");
+    } else if report.needs_gameplay_override {
+        println!("Overall: Gameplay-affecting (declares `gameplay-override` in `need`)");
+    } else {
+        println!("Overall: Gameplay-affecting (one or more entries failed MEP-1)");
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_pack(
+    files: Vec<String>,
+    id: String,
+    name: String,
+    authors: Vec<String>,
+    version: semver::Version,
+    need: Vec<String>,
+    previews_raw: Vec<String>,
+    out: &Path,
+) -> Result<()> {
+    let mut entries = Vec::with_capacity(files.len());
+    let mut file_map = BTreeMap::new();
+    for spec in files {
+        let (slot, src_path) = match spec.split_once('=') {
+            Some((slot, p)) => (slot.trim_start_matches('/').to_owned(), PathBuf::from(p)),
+            None => {
+                let p = PathBuf::from(&spec);
+                let slot = game_file_of(&p)?;
+                (slot, p)
+            }
+        };
+        let bytes = std::fs::read(&src_path).with_context(|| src_path.display().to_string())?;
+        let rel = format!("files/{slot}");
+        entries.push(PackEntry {
+            disc_path: format!("/{slot}"),
+            mode: EntryMode::Replace,
+            file: rel.clone(),
+            sha256: None,
+            base_sha256: None,
+        });
+        file_map.insert(rel, bytes);
+    }
+
+    let mut preview_manifest = BTreeMap::new();
+    let mut preview_bytes = BTreeMap::new();
+    for spec in previews_raw {
+        let Some((role, p)) = spec.split_once('=') else {
+            bail!("preview must be `role=path` (got `{spec}`)");
+        };
+        let src = PathBuf::from(p);
+        let fname = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .context("invalid preview filename")?;
+        let rel = format!("previews/{fname}");
+        let bytes = std::fs::read(&src).with_context(|| src.display().to_string())?;
+        preview_manifest.insert(role.to_owned(), rel.clone());
+        preview_bytes.insert(rel, bytes);
+    }
+
+    let manifest = AssetPackManifest {
+        schema: mep1::SCHEMA.into(),
+        id,
+        version,
+        name,
+        authors,
+        need,
+        entries,
+        previews: preview_manifest,
+    };
+    let written = mep1::write_pack_zip(&manifest, &file_map, &preview_bytes, out)?;
+    println!(
+        "Wrote MEP-1 pack {} ({} entries) to {}",
+        written.id,
+        written.entries.len(),
+        out.display()
+    );
+    Ok(())
+}
+
+fn resolve_iso(override_iso: Option<&Path>) -> Result<PathBuf> {
+    match override_iso {
+        Some(p) => Ok(p.to_owned()),
+        None => crate::config::iso(),
     }
 }
 
