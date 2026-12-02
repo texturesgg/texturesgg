@@ -9,6 +9,7 @@ readme = "README.md"
 keywords = ["melee", "modding", "mod-loader"]
 categories = ["game-development"]
 description = "Mod packages for tgg-melee: manifests, declared hooks, catalogs, and installing into the game"
+publish = false
 
 [dependencies]
 gc-iso = { path = "../gc-iso" }

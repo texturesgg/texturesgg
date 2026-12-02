@@ -8,7 +8,8 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["melee", "gamecube", "hsd", "dat", "modding"]
 categories = ["game-development"]
-description = "In-place edits to HSD DAT archives"
+description = "Internal in-place HSD DAT editor for tgg-studio (for standalone MIT DAT editing, use tgg-hsd)"
+publish = false
 
 [dependencies]
 dat-parser = { version = "0.2.0", path = "../dat-parser" }
