@@ -12,7 +12,7 @@ description = "Mod packages for tgg-melee: manifests, declared hooks, catalogs, 
 
 [dependencies]
 gc-iso = { path = "../gc-iso" }
-tgg-hsd = { workspace = true, features = ["safety"] }
+melee-pack.workspace = true
 # Reading the records a mod's library carries, the game's tgg_port section,
 # and the symbols a library links against: ELF on Linux, PE on Windows,
 # Mach-O on macOS. Unaligned: a Mach-O file's load commands needn't sit at
