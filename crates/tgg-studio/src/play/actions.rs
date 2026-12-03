@@ -76,22 +76,25 @@ pub fn tick(app: &mut App, tx: &mut rune::Tx) -> bool {
         let msg = match ack.reason.as_str() {
             "in-match" => "Finish or leave the current match first.".to_owned(),
             "busy" => "Leave the current online session in-game first.".to_owned(),
-            "invalid" => "Room codes are 4 letters (no I, L, or O).".to_owned(),
-            "bad-replay" => "Couldn't load that replay in the running game.".to_owned(),
-            "unsupported" => "The running game doesn't have the required mod loaded.".to_owned(),
+            "invalid" | "invalid_argument" => {
+                "Room codes are 4 letters (no I, L, or O).".to_owned()
+            }
+            "bad-replay" | "not_found" => {
+                "Couldn't load that replay in the running game.".to_owned()
+            }
+            "unsupported" | "unsupported_need" => {
+                "The running game doesn't have the required mod loaded.".to_owned()
+            }
             _ => "Couldn't complete that action in the running game.".to_owned(),
         };
         app.tell(msg, true);
         changed = true;
     }
-    let mut events = app
-        .companion
+    let events = app
+        .mep2
         .as_deref()
-        .map(crate::companion::Companion::drain_events)
+        .map(crate::mep2::Mep2Observer::drain_events)
         .unwrap_or_default();
-    if let Some(mep2) = app.mep2.as_deref() {
-        events.extend(mep2.drain_events());
-    }
     if !events.is_empty() {
         let has_recorder = app
             .live_game()

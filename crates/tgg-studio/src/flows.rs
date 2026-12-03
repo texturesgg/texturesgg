@@ -3567,10 +3567,61 @@ fn settings_shows_port_and_app_updates_and_opens_in_app_update_dialog() {
     assert!(rt.find("update").is_some());
 }
 
+fn test_mep3_host(env_val: &str) -> melee_handoff::HandoffHost {
+    use melee_handoff::{Capability, ClientInfo, HandoffHost};
+    use std::time::Duration;
+
+    let mut host = HandoffHost::connect_env(
+        env_val,
+        ClientInfo {
+            name: "tgg-melee".into(),
+            version: "0.2.0-test".into(),
+        },
+        vec![
+            Capability::Focus,
+            Capability::Quit,
+            Capability::LoadReplay,
+            Capability::JoinRoom,
+            Capability::SetOnline,
+            Capability::Other("match".into()),
+            Capability::Other("events".into()),
+            Capability::Other("online".into()),
+            Capability::Other("replay".into()),
+            Capability::Other("replay_record".into()),
+        ],
+    )
+    .expect("connect MEP-3 host");
+    for _ in 0..80 {
+        host.poll();
+        if host.controller_count() > 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(host.controller_count(), 1, "MEP-3 host authenticated");
+    host
+}
+
+fn next_mep3_cmd(host: &mut melee_handoff::HandoffHost) -> melee_handoff::PendingCommand {
+    use std::time::Duration;
+
+    for _ in 0..80 {
+        host.poll();
+        if let Some(cmd) = host.next_command() {
+            return cmd;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("expected MEP-3 command on host");
+}
+
 #[test]
 fn companion_mid_match_confirm_and_set_switch_flows() {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::{Ipv4Addr, TcpStream};
+    use melee_handoff::{HandoffAction, RoomRole};
+    use melee_status::{
+        CharacterRef, HostInfo, MatchState, PlayerKind, PlayerState, SessionState, StageRef,
+        StatusServer,
+    };
     use std::time::Duration;
 
     let (_folder, iso) = melee_iso();
@@ -3593,57 +3644,98 @@ fn companion_mid_match_confirm_and_set_switch_flows() {
         }
     });
     jobs_until(&mut rt, |app| app.mods.port().is_some());
+
+    let mep2_dir = tempfile::tempdir().expect("mep2 dir");
+    let mut status_server = StatusServer::bind_in(
+        mep2_dir.path(),
+        HostInfo {
+            name: "tgg-melee".into(),
+            version: "0.2.0-test".into(),
+        },
+    )
+    .expect("bind MEP-2 status server");
+    let observer = std::sync::Arc::new(crate::mep2::Mep2Observer::start_in(
+        mep2_dir.path().to_path_buf(),
+        None,
+    ));
+
     let server = std::sync::Arc::new(crate::companion::Companion::start(None).expect("companion"));
     let (_, val) = server.env_var();
-    let val = val.to_string_lossy();
-    let parts: Vec<&str> = val.split(':').collect();
-    let port: u16 = parts[1].parse().unwrap();
-    let token = parts[2].to_owned();
+    let env_str = val.to_string_lossy().into_owned();
+    let mut host = test_mep3_host(&env_str);
 
-    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect");
-    client
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .unwrap();
-    writeln!(
-        client,
-        "{{\"type\":\"hello\",\"v\":2,\"token\":\"{token}\",\"pid\":77,\"mod_set_id\":\"abc\",\"caps\":[\"match\",\"events\",\"online\",\"replay\",\"replay_record\"]}}"
-    )
-    .unwrap();
-    writeln!(
-        client,
-        "{{\"type\":\"state\",\"topic\":\"session\",\"data\":{{\"activity\":\"match\",\"mod_set_id\":\"abc\",\"replay_path\":\"\"}}}}"
-    )
-    .unwrap();
-    writeln!(
-        client,
-        "{{\"type\":\"state\",\"topic\":\"match\",\"data\":{{\"stage\":\"melee/battlefield\",\"stage_name\":\"Battlefield\",\"stage_id\":31,\"match_kind\":\"stock\",\"timer_secs\":420,\"time_limit\":480,\"teams\":false,\"paused\":false,\"players\":[{{\"port\":1,\"kind\":\"human\",\"character\":\"melee/fox\",\"character_id\":2,\"costume\":0,\"stocks\":3,\"percent\":42,\"team\":0}},{{\"port\":2,\"kind\":\"human\",\"character\":\"melee/falco\",\"character_id\":20,\"costume\":1,\"stocks\":2,\"percent\":115,\"team\":0}}]}}}}"
-    )
-    .unwrap();
+    status_server.set_session(SessionState {
+        activity: "match".into(),
+        profile: Some("abc".into()),
+        replay_path: None,
+    });
+    status_server.set_match(
+        Some(MatchState {
+            stage: StageRef::from_id(31),
+            match_kind: "stock".into(),
+            timer_secs: Some(420),
+            time_limit_secs: Some(480),
+            teams: false,
+            paused: false,
+            frame: Some(600),
+            players: vec![
+                PlayerState {
+                    port: 1,
+                    kind: PlayerKind::Human,
+                    character: CharacterRef::from_id(2),
+                    costume: 0,
+                    stocks: 3,
+                    percent: 42,
+                    team: 0,
+                    tag: None,
+                    connect_code: None,
+                },
+                PlayerState {
+                    port: 2,
+                    kind: PlayerKind::Human,
+                    character: CharacterRef::from_id(20),
+                    costume: 1,
+                    stocks: 2,
+                    percent: 115,
+                    team: 0,
+                    tag: None,
+                    connect_code: None,
+                },
+            ],
+        }),
+        1000,
+    );
 
-    for _ in 0..40 {
-        if server.snapshot().is_some_and(|s| {
+    rt.update({
+        let server = server.clone();
+        let observer = observer.clone();
+        move |app, _| {
+            app.nav.place = Place::Play;
+            app.play.opened = true;
+            app.companion = Some(server);
+            app.mep2 = Some(observer);
+            app.mods.playing = Some(crate::mods::Playing {
+                stop: std::sync::Arc::default(),
+            });
+            app.sets.active = "competitive".to_owned();
+            app.sets.session = Some(crate::sets::Session {
+                how: crate::sets::How::Offline,
+                name: "Competitive".to_owned(),
+                set_key: "competitive".to_owned(),
+                profile_key: None,
+            });
+        }
+    });
+
+    for i in 0..80 {
+        status_server.poll(1000 + i * 20);
+        if rt.state.live_game().is_some_and(|s| {
             s.activity == crate::companion::Activity::Match && s.match_state.is_some()
         }) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(15));
     }
-
-    rt.update(move |app, _| {
-        app.nav.place = Place::Play;
-        app.play.opened = true;
-        app.companion = Some(server);
-        app.mods.playing = Some(crate::mods::Playing {
-            stop: std::sync::Arc::default(),
-        });
-        app.sets.active = "competitive".to_owned();
-        app.sets.session = Some(crate::sets::Session {
-            how: crate::sets::How::Offline,
-            name: "Competitive".to_owned(),
-            set_key: "competitive".to_owned(),
-            profile_key: None,
-        });
-    });
     settle(&mut rt);
 
     // Live match strip renders while match telemetry is active.
@@ -3666,32 +3758,33 @@ fn companion_mid_match_confirm_and_set_switch_flows() {
     tap(&mut rt, "play/confirm/ok");
     settle(&mut rt);
     assert!(rt.find("play/confirm/sheet").is_none());
-    let mut reader = BufReader::new(client.try_clone().expect("clone"));
-    let mut line = String::new();
-    reader.read_line(&mut line).expect("leave_match cmd");
-    assert!(line.contains("\"cmd\":\"leave_match\""), "got {line}");
-    line.clear();
-    reader.read_line(&mut line).expect("focus cmd");
-    assert!(line.contains("\"cmd\":\"focus\""), "got {line}");
+    assert_eq!(
+        next_mep3_cmd(&mut host).command.action,
+        HandoffAction::SetOnline {
+            state: "leave_match".into(),
+            queue: None,
+        }
+    );
+    assert_eq!(
+        next_mep3_cmd(&mut host).command.action,
+        HandoffAction::Focus
+    );
 
     // Game reports returning to menus + clearing match -> Studio clears strip and dispatches `join_room`.
-    writeln!(
-        client,
-        "{{\"type\":\"state\",\"topic\":\"session\",\"data\":{{\"activity\":\"menu\",\"mod_set_id\":\"abc\",\"replay_path\":\"\"}}}}"
-    )
-    .unwrap();
-    writeln!(
-        client,
-        "{{\"type\":\"state\",\"topic\":\"match\",\"data\":null}}"
-    )
-    .unwrap();
-    for _ in 0..40 {
+    status_server.set_session(SessionState {
+        activity: "menu".into(),
+        profile: Some("abc".into()),
+        replay_path: None,
+    });
+    status_server.set_match(None, 3000);
+    for i in 0..80 {
+        status_server.poll(3000 + i * 20);
         if rt.state.live_game().is_some_and(|s| {
             s.activity == crate::companion::Activity::Menu && s.match_state.is_none()
         }) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(15));
     }
     rt.update(|app, tx| {
         crate::jobs::poll(app, 0.0, tx);
@@ -3701,14 +3794,18 @@ fn companion_mid_match_confirm_and_set_switch_flows() {
         rt.find("play/live-match").is_none(),
         "live match strip disappears when match ends"
     );
-    line.clear();
-    reader.read_line(&mut line).expect("join_room cmd");
-    assert!(
-        line.contains("\"cmd\":\"join_room\"") && line.contains("\"code\":\"KFXD\""),
-        "got {line}"
+    assert_eq!(
+        next_mep3_cmd(&mut host).command.action,
+        HandoffAction::JoinRoom {
+            room_id: "KFXD".into(),
+            role: RoomRole::Player,
+            endpoint: None,
+        }
     );
-    line.clear();
-    reader.read_line(&mut line).expect("focus cmd");
+    assert_eq!(
+        next_mep3_cmd(&mut host).command.action,
+        HandoffAction::Focus
+    );
 
     // 2. Switching active set while running in menus surfaces `play/switch-set` and queues relaunch.
     rt.update(|app, _| {
@@ -3726,15 +3823,13 @@ fn companion_mid_match_confirm_and_set_switch_flows() {
         rt.state.sets.relaunch.is_some(),
         "relaunch queued for the newly selected set"
     );
-    line.clear();
-    reader.read_line(&mut line).expect("quit cmd");
-    assert!(line.contains("\"cmd\":\"quit\""), "got {line}");
+    assert_eq!(next_mep3_cmd(&mut host).command.action, HandoffAction::Quit);
 }
 
 #[test]
 fn companion_queue_join_and_replay_flows() {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::{Ipv4Addr, TcpStream};
+    use melee_handoff::{Ack as HandoffAck, AckCode, HandoffAction};
+    use melee_status::{EventMessage, HostInfo, ReplaySavedEvent, SessionState, StatusServer};
     use std::time::Duration;
 
     let (_folder, iso) = melee_iso();
@@ -3760,33 +3855,30 @@ fn companion_queue_join_and_replay_flows() {
     });
     jobs_until(&mut rt, |app| app.mods.port().is_some());
 
+    let mep2_dir = tempfile::tempdir().expect("mep2 dir");
+    let mut status_server = StatusServer::bind_in(
+        mep2_dir.path(),
+        HostInfo {
+            name: "tgg-melee".into(),
+            version: "0.2.0-test".into(),
+        },
+    )
+    .expect("bind MEP-2 status server");
+    let observer = std::sync::Arc::new(crate::mep2::Mep2Observer::start_in(
+        mep2_dir.path().to_path_buf(),
+        None,
+    ));
+
     let server = std::sync::Arc::new(crate::companion::Companion::start(None).expect("companion"));
     let (_, val) = server.env_var();
-    let val = val.to_string_lossy();
-    let parts: Vec<&str> = val.split(':').collect();
-    let port: u16 = parts[1].parse().unwrap();
-    let token = parts[2];
+    let env_str = val.to_string_lossy().into_owned();
+    let mut host = test_mep3_host(&env_str);
 
-    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect");
-    client
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .expect("timeout");
-    writeln!(
-        client,
-        "{{\"type\":\"hello\",\"v\":2,\"token\":\"{token}\",\"pid\":77,\"mod_set_id\":\"abc\",\"caps\":[\"match\",\"events\",\"online\",\"replay\",\"replay_record\"]}}"
-    )
-    .unwrap();
-    writeln!(
-        client,
-        "{{\"type\":\"state\",\"topic\":\"session\",\"data\":{{\"activity\":\"menu\",\"mod_set_id\":\"abc\",\"replay_path\":\"\"}}}}"
-    )
-    .unwrap();
-    for _ in 0..40 {
-        if server.snapshot().is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    status_server.set_session(SessionState {
+        activity: "menu".into(),
+        profile: Some("abc".into()),
+        replay_path: None,
+    });
 
     let ucf = tgg_mod::sets::QueueMod {
         id: "tgg.ucf".parse().unwrap(),
@@ -3813,6 +3905,7 @@ fn companion_queue_join_and_replay_flows() {
         app.nav.place = crate::nav::Place::Play;
         app.play.opened = true;
         app.companion = Some(server.clone());
+        app.mep2 = Some(observer.clone());
         app.mods.playing = Some(crate::mods::Playing {
             stop: std::sync::Arc::default(),
         });
@@ -3857,21 +3950,36 @@ fn companion_queue_join_and_replay_flows() {
             },
         ];
     });
+    for i in 0..80 {
+        status_server.poll(1000 + i * 20);
+        if rt
+            .state
+            .live_game()
+            .is_some_and(|s| s.mod_set_id == "abc" && s.has_cap("online"))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
     settle(&mut rt);
-
-    let mut reader = BufReader::new(client.try_clone().expect("clone"));
-    let mut line = String::new();
 
     // 1. Clicking Join on a queue whose gameplay mods match the running game sends start_search in-place.
     rt.update(|app, _| {
         crate::play::actions::join_queue(app, "Competitive".to_owned(), vec![ucf.clone()]);
     });
     settle(&mut rt);
-    reader.read_line(&mut line).expect("start_search");
-    assert!(line.contains("\"cmd\":\"start_search\""), "got {line}");
-    line.clear();
-    reader.read_line(&mut line).expect("focus");
-    assert!(line.contains("\"cmd\":\"focus\""), "got {line}");
+    let search_cmd = next_mep3_cmd(&mut host);
+    assert_eq!(
+        search_cmd.command.action,
+        HandoffAction::SetOnline {
+            state: "searching".into(),
+            queue: Some("vs".into()),
+        }
+    );
+    assert_eq!(
+        next_mep3_cmd(&mut host).command.action,
+        HandoffAction::Focus
+    );
     assert!(rt.state.sets.relaunch.is_none());
 
     // 2. Clicking Join on a queue with DIFFERENT gameplay mods queues How::Queue relaunch and sends quit.
@@ -3887,9 +3995,7 @@ fn companion_queue_join_and_replay_flows() {
         rt.state.sets.relaunch,
         Some(crate::sets::How::Queue { ref label, .. }) if label == "Frozen"
     ));
-    line.clear();
-    reader.read_line(&mut line).expect("quit");
-    assert!(line.contains("\"cmd\":\"quit\""), "got {line}");
+    assert_eq!(next_mep3_cmd(&mut host).command.action, HandoffAction::Quit);
 
     // 3. Switch session to Installed mods, click Watch on fitting replay_a -> loads in-place.
     rt.update(|app, _| {
@@ -3903,22 +4009,28 @@ fn companion_queue_join_and_replay_flows() {
         crate::replays::actions::play(app, &replay_a);
     });
     settle(&mut rt);
-    line.clear();
-    reader.read_line(&mut line).expect("load_replay a");
-    assert!(
-        line.contains("\"cmd\":\"load_replay\"") && line.contains("replay_a.slp"),
-        "got {line}"
+    assert_eq!(
+        next_mep3_cmd(&mut host).command.action,
+        HandoffAction::LoadReplay {
+            path: "/tmp/replay_a.slp".into(),
+            start_frame: None,
+            takeover_frame: None,
+            takeover_port: None,
+        }
     );
-    line.clear();
-    reader.read_line(&mut line).expect("focus");
+    assert_eq!(
+        next_mep3_cmd(&mut host).command.action,
+        HandoffAction::Focus
+    );
 
     // 4. While playing replay_a, clicking Watch on fitting replay_b switches without confirmation modal.
-    writeln!(
-        client,
-        "{{\"type\":\"state\",\"topic\":\"session\",\"data\":{{\"activity\":\"replay\",\"mod_set_id\":\"abc\",\"replay_path\":\"/tmp/replay_a.slp\"}}}}"
-    )
-    .unwrap();
-    for _ in 0..40 {
+    status_server.set_session(SessionState {
+        activity: "replay".into(),
+        profile: Some("abc".into()),
+        replay_path: Some("/tmp/replay_a.slp".into()),
+    });
+    for i in 0..80 {
+        status_server.poll(3000 + i * 20);
         if rt
             .state
             .live_game()
@@ -3926,7 +4038,7 @@ fn companion_queue_join_and_replay_flows() {
         {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(15));
     }
     rt.update(|app, _| crate::replays::actions::play(app, &replay_b));
     settle(&mut rt);
@@ -3934,19 +4046,26 @@ fn companion_queue_join_and_replay_flows() {
         rt.find("play/confirm/sheet").is_none(),
         "switching between replays should not ask for match-leave confirmation"
     );
-    line.clear();
-    reader.read_line(&mut line).expect("leave_match");
-    assert!(line.contains("\"cmd\":\"leave_match\""), "got {line}");
-    line.clear();
-    reader.read_line(&mut line).expect("focus");
+    assert_eq!(
+        next_mep3_cmd(&mut host).command.action,
+        HandoffAction::SetOnline {
+            state: "leave_match".into(),
+            queue: None,
+        }
+    );
+    assert_eq!(
+        next_mep3_cmd(&mut host).command.action,
+        HandoffAction::Focus
+    );
 
     // Once game reports menu, replay_b is dispatched automatically.
-    writeln!(
-        client,
-        "{{\"type\":\"state\",\"topic\":\"session\",\"data\":{{\"activity\":\"menu\",\"mod_set_id\":\"abc\",\"replay_path\":\"\"}}}}"
-    )
-    .unwrap();
-    for _ in 0..40 {
+    status_server.set_session(SessionState {
+        activity: "menu".into(),
+        profile: Some("abc".into()),
+        replay_path: None,
+    });
+    for i in 0..80 {
+        status_server.poll(5000 + i * 20);
         if rt
             .state
             .live_game()
@@ -3954,20 +4073,25 @@ fn companion_queue_join_and_replay_flows() {
         {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(15));
     }
     rt.update(|app, tx| {
         crate::jobs::poll(app, 0.0, tx);
     });
     settle(&mut rt);
-    line.clear();
-    reader.read_line(&mut line).expect("load_replay b");
-    assert!(
-        line.contains("\"cmd\":\"load_replay\"") && line.contains("replay_b.slp"),
-        "got {line}"
+    assert_eq!(
+        next_mep3_cmd(&mut host).command.action,
+        HandoffAction::LoadReplay {
+            path: "/tmp/replay_b.slp".into(),
+            start_frame: None,
+            takeover_frame: None,
+            takeover_port: None,
+        }
     );
-    line.clear();
-    reader.read_line(&mut line).expect("focus");
+    assert_eq!(
+        next_mep3_cmd(&mut host).command.action,
+        HandoffAction::Focus
+    );
 
     // 5. Clicking Watch on a replay needing its own profile queues replays.relaunch and quits.
     rt.update(|app, _| crate::replays::actions::play(app, &replay_other));
@@ -3976,23 +4100,22 @@ fn companion_queue_join_and_replay_flows() {
         rt.state.replays.relaunch.as_deref(),
         Some(replay_other.as_path())
     );
-    line.clear();
-    reader
-        .read_line(&mut line)
-        .expect("quit for replay relaunch");
-    assert!(line.contains("\"cmd\":\"quit\""), "got {line}");
+    let quit_cmd = next_mep3_cmd(&mut host);
+    assert_eq!(quit_cmd.command.action, HandoffAction::Quit);
 
     // 6. Error ack followed immediately by ok: true ack still clears after_leave.
     rt.update(|app, _| {
         app.play.after_leave = Some(crate::play::PendingAction::Find);
     });
-    writeln!(
-        client,
-        "{{\"type\":\"ack\",\"id\":99,\"ok\":false,\"reason\":\"failed\"}}"
+    host.send_ack(
+        quit_cmd.conn_id,
+        HandoffAck::err("99", AckCode::Rejected, Some("failed")),
     )
     .unwrap();
-    writeln!(client, "{{\"type\":\"ack\",\"id\":100,\"ok\":true}}").unwrap();
+    host.send_ack(quit_cmd.conn_id, HandoffAck::ok("100", None::<&str>, None))
+        .unwrap();
     for _ in 0..40 {
+        host.poll();
         if server.has_live_connection() {
             rt.update(|app, tx| {
                 crate::jobs::poll(app, 0.0, tx);
@@ -4008,25 +4131,26 @@ fn companion_queue_join_and_replay_flows() {
         "error ack must clear after_leave even when followed by ok: true"
     );
 
-    // 7. replay_saved event triggers an immediate replay re-scan and hero reset.
+    // 7. replay_saved MEP-2 event triggers an immediate replay re-scan and hero reset.
     rt.update(|app, _| {
         app.replays.scanned = true;
         app.replays.scanning = false;
         app.play.hero = crate::play::actions::fox_slot(app);
     });
-    writeln!(
-        client,
-        "{{\"type\":\"event\",\"name\":\"replay_saved\",\"data\":{{\"path\":\"/tmp/new.slp\",\"frames\":1200}}}}"
-    )
-    .unwrap();
-    for _ in 0..40 {
+    status_server
+        .emit_event(EventMessage::ReplaySaved(ReplaySavedEvent {
+            path: "/tmp/new.slp".into(),
+        }))
+        .unwrap();
+    for i in 0..80 {
+        status_server.poll(7000 + i * 20);
         rt.update(|app, tx| {
             crate::jobs::poll(app, 0.0, tx);
         });
         if rt.state.replays.scanning || rt.state.play.hero.is_none() {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(15));
     }
     assert!(
         rt.state.replays.scanning || rt.state.play.hero.is_none(),
@@ -4117,7 +4241,9 @@ fn searching_to_matched_notifies_only_when_unfocused() {
 
 #[test]
 fn companion_updates_mark_poll_changed_while_unfocused() {
-    use std::io::Write;
+    use melee_status::{
+        CharacterRef, HostInfo, MatchState, PlayerKind, PlayerState, StageRef, StatusServer,
+    };
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -4131,50 +4257,76 @@ fn companion_updates_mark_poll_changed_while_unfocused() {
     rt.update(|app, tx| crate::signin::actions::focused(app, false, tx));
 
     let wakes = Arc::new(AtomicUsize::new(0));
-    let waker_hits = wakes.clone();
-    let server = Arc::new(
-        crate::companion::Companion::start(Some(Arc::new(move || {
-            waker_hits.fetch_add(1, Ordering::Relaxed);
-        })))
-        .expect("start companion"),
-    );
+    let waker: Arc<dyn Fn() + Send + Sync> = {
+        let wakes = wakes.clone();
+        Arc::new(move || {
+            wakes.fetch_add(1, Ordering::Relaxed);
+        })
+    };
+
+    let mep2_dir = tempfile::tempdir().expect("mep2 dir");
+    let mut status_server = StatusServer::bind_in(
+        mep2_dir.path(),
+        HostInfo {
+            name: "tgg-melee".into(),
+            version: "0.2.0-test".into(),
+        },
+    )
+    .expect("bind MEP-2 status server");
+    let observer = Arc::new(crate::mep2::Mep2Observer::start_in(
+        mep2_dir.path().to_path_buf(),
+        Some(waker.clone()),
+    ));
+    let server =
+        Arc::new(crate::companion::Companion::start(Some(waker)).expect("start companion"));
     let (_, env_val) = server.env_var();
-    let env_s = env_val.to_string_lossy();
-    let parts: Vec<&str> = env_s.split(':').collect();
-    let port: u16 = parts[1].parse().unwrap();
-    let token = parts[2].to_owned();
+    let _host = test_mep3_host(&env_val.to_string_lossy());
 
     rt.update(|app, _| {
         app.companion = Some(server.clone());
+        app.mep2 = Some(observer.clone());
     });
 
-    let mut client =
-        std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).expect("connect");
-    writeln!(
-        client,
-        "{{\"type\":\"hello\",\"v\":2,\"token\":\"{token}\",\"pid\":55,\"mod_set_id\":\"abc\",\"caps\":[\"match\",\"online\"]}}"
-    )
-    .unwrap();
-    writeln!(
-        client,
-        "{{\"type\":\"state\",\"topic\":\"match\",\"data\":{{\"stage\":\"melee/final-destination\",\"stage_name\":\"Final Destination\",\"stage_id\":32,\"match_kind\":\"stock\",\"timer_secs\":430,\"time_limit\":480,\"teams\":false,\"paused\":false,\"players\":[{{\"port\":1,\"kind\":\"human\",\"character\":\"melee/falco\",\"character_id\":20,\"costume\":0,\"stocks\":4,\"percent\":0,\"team\":0}}]}}}}"
-    )
-    .unwrap();
+    status_server.set_match(
+        Some(MatchState {
+            stage: StageRef::from_id(32),
+            match_kind: "stock".into(),
+            timer_secs: Some(430),
+            time_limit_secs: Some(480),
+            teams: false,
+            paused: false,
+            frame: Some(3000),
+            players: vec![PlayerState {
+                port: 1,
+                kind: PlayerKind::Human,
+                character: CharacterRef::from_id(20),
+                costume: 0,
+                stocks: 4,
+                percent: 0,
+                team: 0,
+                tag: None,
+                connect_code: None,
+            }],
+        }),
+        1000,
+    );
 
-    // Wait for companion reader to ingest the initial match state.
-    for _ in 0..40 {
-        if server
-            .snapshot()
+    // Wait for MEP-2 observer to ingest the initial match state.
+    for i in 0..80 {
+        status_server.poll(1000 + i * 20);
+        if rt
+            .state
+            .live_game()
             .and_then(|s| s.match_state)
             .is_some_and(|m| m.timer_secs == Some(430))
         {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(15));
     }
     assert!(
         wakes.load(Ordering::Relaxed) >= 1,
-        "companion must wake Rune"
+        "MEP-2/MEP-3 observer must wake Rune"
     );
 
     let mut changed = false;
@@ -4183,35 +4335,52 @@ fn companion_updates_mark_poll_changed_while_unfocused() {
     });
     assert!(
         changed,
-        "initial companion match state must report changed=true to Rune even while unfocused"
+        "initial live match state must report changed=true to Rune even while unfocused"
     );
 
-    // Subsequent idle poll with no new companion telemetry stays quiet.
+    // Subsequent idle poll with no new telemetry stays quiet.
     let mut idle = true;
     rt.update(|app, tx| {
         idle = crate::jobs::poll(app, FRAME, tx);
     });
-    assert!(
-        !idle,
-        "idle poll without new companion state must return false"
-    );
+    assert!(!idle, "idle poll without new live state must return false");
 
     // Live match percent/timer update while unfocused must wake and report changed=true.
     let wakes_before = wakes.load(Ordering::Relaxed);
-    writeln!(
-        client,
-        "{{\"type\":\"state\",\"topic\":\"match\",\"data\":{{\"stage\":\"melee/final-destination\",\"stage_name\":\"Final Destination\",\"stage_id\":32,\"match_kind\":\"stock\",\"timer_secs\":425,\"time_limit\":480,\"teams\":false,\"paused\":false,\"players\":[{{\"port\":1,\"kind\":\"human\",\"character\":\"melee/falco\",\"character_id\":20,\"costume\":0,\"stocks\":3,\"percent\":47,\"team\":0}}]}}}}"
-    )
-    .unwrap();
-    for _ in 0..40 {
-        if server
-            .snapshot()
+    status_server.set_match(
+        Some(MatchState {
+            stage: StageRef::from_id(32),
+            match_kind: "stock".into(),
+            timer_secs: Some(425),
+            time_limit_secs: Some(480),
+            teams: false,
+            paused: false,
+            frame: Some(3300),
+            players: vec![PlayerState {
+                port: 1,
+                kind: PlayerKind::Human,
+                character: CharacterRef::from_id(20),
+                costume: 0,
+                stocks: 3,
+                percent: 47,
+                team: 0,
+                tag: None,
+                connect_code: None,
+            }],
+        }),
+        4000,
+    );
+    for i in 0..80 {
+        status_server.poll(4000 + i * 20);
+        if rt
+            .state
+            .live_game()
             .and_then(|s| s.match_state)
             .is_some_and(|m| m.timer_secs == Some(425))
         {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(15));
     }
     assert!(wakes.load(Ordering::Relaxed) > wakes_before);
 

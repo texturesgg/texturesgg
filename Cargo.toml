@@ -20,6 +20,7 @@ resolver = "2"
 [workspace.dependencies]
 gc-iso = "0.3"
 gx-texture = "0.3"
+melee-handoff = "0.2"
 melee-pack = "0.1"
 melee-status = "0.2"
 tgg-hsd = "0.1"

@@ -312,8 +312,8 @@ pub fn game_log(app: &App) -> std::path::PathBuf {
     app.data.ports.with_file_name("game.log")
 }
 
-/// Start a fresh companion TCP server and return the `TGG_COMPANION` env entry
-/// so `tgg-melee` connects back with live state and command support.
+/// Start a fresh MEP-3 handoff listener and return the `MEP3_HANDOFF` env entry
+/// so `tgg-melee` connects back for authenticated commands and private events.
 pub fn start_companion(app: &mut App) -> Option<(String, std::ffi::OsString)> {
     match crate::companion::Companion::start(app.jobs.waker()) {
         Ok(server) => {

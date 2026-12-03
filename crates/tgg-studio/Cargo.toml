@@ -25,6 +25,8 @@ melee-dat = { path = "../melee-dat" }
 tgg-mod = { path = "../tgg-mod" }
 # MEP-2 (Melee Game Status Protocol) live read-only status observer & types.
 melee-status.workspace = true
+# MEP-3 (Melee Launch & Control Handoff Protocol) authenticated launcher bridge.
+melee-handoff.workspace = true
 # Signing in to textures.gg, shared with the tgg CLI.
 tgg-account = { path = "../tgg-account" }
 # Where costume renders are kept.

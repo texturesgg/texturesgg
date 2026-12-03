@@ -139,10 +139,14 @@ fn hosting_a_room_starts_the_game_with_companion_env() {
 
     let env = started_with(&mut app, How::Host);
     assert_eq!(value(&env, "TGG_DIRECT_CONNECT"), Some("room"));
-    let companion = value(&env, "TGG_COMPANION").expect("TGG_COMPANION set");
+    let handoff = value(&env, "MEP3_HANDOFF").expect("MEP3_HANDOFF set");
     assert!(
-        companion.starts_with("127.0.0.1:"),
-        "loopback companion addr: {companion}"
+        handoff.starts_with("tcp://127.0.0.1:"),
+        "loopback MEP-3 handoff addr: {handoff}"
+    );
+    assert!(
+        melee_handoff::parse_handoff_env(handoff).is_ok(),
+        "valid MEP3_HANDOFF env: {handoff}"
     );
 }
 
@@ -153,8 +157,9 @@ fn joining_a_room_starts_the_game_with_the_code_and_companion_env() {
     let (mut app, _net) = ready(folder.path());
     let env = started_with(&mut app, How::Join("KFXD".into()));
     assert_eq!(value(&env, "TGG_DIRECT_CONNECT"), Some("room:KFXD"));
+    let handoff = value(&env, "MEP3_HANDOFF").expect("a joiner connects to Studio via MEP-3");
     assert!(
-        value(&env, "TGG_COMPANION").is_some(),
-        "a joiner connects to Studio via companion: {env}"
+        melee_handoff::parse_handoff_env(handoff).is_ok(),
+        "valid MEP3_HANDOFF env: {handoff}"
     );
 }

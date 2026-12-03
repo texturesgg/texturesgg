@@ -155,23 +155,22 @@ impl App {
         }
     }
 
-    /// Live state reported by the running game: prefers Studio's launched
-    /// companion session (for interactive launcher controls), falling back to
-    /// any locally discovered read-only MEP-2 (`melee-status`) host.
+    /// Live state reported by the running game: reads public state from MEP-2
+    /// (`melee-status`) and overlays authenticated MEP-3 (`melee-handoff`)
+    /// session metadata, capabilities, private room/sign-in details, and
+    /// restart-grace caching when Studio launched the game.
     pub fn live_game(&self) -> Option<crate::companion::LiveState> {
         if let Some(state) = &self.companion_override {
             return Some(state.clone());
         }
-        if let Some(state) = self
-            .companion
+        let mep2 = self
+            .mep2
             .as_deref()
-            .and_then(crate::companion::Companion::snapshot)
-        {
-            return Some(state);
+            .and_then(crate::mep2::Mep2Observer::snapshot);
+        if let Some(companion) = self.companion.as_deref() {
+            return companion.merge_live(mep2);
         }
-        self.mep2
-            .as_deref()
-            .and_then(crate::mep2::Mep2Observer::snapshot)
+        mep2
     }
 
     /// Change the settings here and, when persisting, on disk: read, change

@@ -226,6 +226,7 @@ fn apply_message(
             match state_msg {
                 StateMessage::Session(s) => {
                     live.activity = Activity::parse_mep2(&s.activity);
+                    live.mod_set_id = s.profile.unwrap_or_default();
                     live.replay_path = s.replay_path.unwrap_or_default();
                     true
                 }
@@ -361,6 +362,7 @@ mod tests {
                 && snap.activity == Activity::Match
                 && let Some(lm) = snap.match_state
             {
+                assert_eq!(snap.mod_set_id, "default");
                 assert_eq!(lm.stage_id, Some(31));
                 assert_eq!(lm.display_stage(), "Battlefield");
                 assert_eq!(lm.players.len(), 1);
