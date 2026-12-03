@@ -12,7 +12,7 @@ description = "Mod packages for tgg-melee: manifests, declared hooks, catalogs, 
 publish = false
 
 [dependencies]
-gc-iso = { path = "../gc-iso" }
+gc-iso.workspace = true
 melee-pack.workspace = true
 # Reading the records a mod's library carries, the game's tgg_port section,
 # and the symbols a library links against: ELF on Linux, PE on Windows,

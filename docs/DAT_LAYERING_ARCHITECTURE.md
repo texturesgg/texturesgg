@@ -59,7 +59,7 @@ never interpret raw HSD flags that a contract already resolves.
 | `hsd-render/src/renderer.rs`                     | GPU resources, pipelines, bindings, and draw submission.                                                                                                                                                                                                                                                                         |
 | `crates/tgg-app`                               | What the desktop app does, with no UI: the player's game and skin library, installs into the ISO, and settings.                                                                                                                                                                                                                  |
 | `crates/tgg-studio`                            | The desktop app, on Rune: Play, Mods, Skins, Replays, and the texture and color editor around the `hsd-render` viewport.                                                                                                                                                                                                         |
-| `crates/gc-iso`                                | GameCube disc images: the header and file table, one file read at a time, and one file replaced in place.                                                                                                                                                                                                                        |
+| [`gc-iso`](https://github.com/texturesgg/gc-iso) | Standalone MIT GameCube disc images: the header and file table, one file read at a time, and one file replaced in place (with optional compressed-format support). |
 | `hsd-render/src/bin/hsd_render.rs`               | The capture, pixel-regression (`pixel-baseline.json`), idle, animations and pick CLI.                                                                                                                                                                                                                                            |
 
 ## What renders today
@@ -172,7 +172,7 @@ References are to the [Melee decompilation](https://github.com/doldecomp/melee).
 
 ## Disc images
 
-GameCube ISO/FST handling (`crates/gc-iso`) is a separate boundary. It reads
+GameCube ISO/FST handling ([`gc-iso`](https://github.com/texturesgg/gc-iso)) is a separate boundary. It reads
 exact file extents and never parses HAL descriptors. The raw DAT parser starts
 from an immutable byte slice and never opens a disc image. Applications may
 depend on both and pass exact bytes and provenance between them.

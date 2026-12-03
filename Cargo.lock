@@ -1397,9 +1397,10 @@ dependencies = [
 
 [[package]]
 name = "gc-iso"
-version = "0.2.0"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83a8e57868eb12554539b99e3840c7065008b7d3b6379d277eb6fee317f4e8c4"
 dependencies = [
- "tempfile",
  "thiserror 2.0.20",
 ]
 
