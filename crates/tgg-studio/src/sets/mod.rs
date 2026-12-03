@@ -129,8 +129,8 @@ pub enum How {
 
 impl How {
     /// What the game starts with in its environment: direct-connect's
-    /// `TGG_DIRECT_CONNECT` boot shortcut (live state and commands travel over
-    /// `TGG_COMPANION`).
+    /// `TGG_DIRECT_CONNECT` boot shortcut (commands and private events travel
+    /// over `MEP3_HANDOFF`, with public live state over MEP-2).
     pub fn env(&self) -> Vec<(String, OsString)> {
         let connect = match self {
             How::Offline => return Vec::new(),

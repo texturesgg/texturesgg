@@ -1,31 +1,43 @@
-//! Two-way loopback TCP companion bridge between `tgg-studio` and a running
-//! `tgg-melee` process (`TGG_COMPANION=127.0.0.1:<port>:<token>`).
+//! Two-way MEP-3 (`melee-handoff`) launcher bridge between `tgg-studio` and a
+//! running `tgg-melee` process (`MEP3_HANDOFF=tcp://127.0.0.1:<port>#<token>`).
 //!
-//! Protocol v2: Studio binds an ephemeral loopback port with a random
-//! per-launch token; `tgg-melee` connects outbound on startup (and reconnects
-//! automatically if it restarts via `tgg_restart_with`). `hello` advertises
-//! host + mod capabilities (`caps`), state arrives as independent topic
-//! snapshots (`session`, `online`, `match`), one-shot events (`match_ended`,
-//! `replay_saved`) stream alongside snapshots, and commands return acks.
+//! Studio binds an ephemeral loopback TCP [`HandoffControllerListener`] with an
+//! OS CSPRNG bearer token and passes `MEP3_HANDOFF` to the launched game.
+//! `tgg-melee` connects outbound on startup (and reconnects automatically across
+//! `tgg_restart_with`), authenticates via mutual MEP-3 `hello`, receives typed
+//! MEP-3 commands, replies with structured `ack`s, and sends launcher-only
+//! private events (`restarting`, `x.tgg.online_private`). Public live state
+//! (`session`, `online`, `match`, `replay`, `match_ended`, `replay_saved`) is
+//! observed separately over read-only MEP-2 (`melee-status`) and merged in
+//! [`Companion::merge_live`].
 
+use melee_handoff::{
+    Capability, ClientInfo, Command as HandoffCommand, HandoffAction, HandoffController,
+    HandoffControllerListener, HandoffControllerWriter, HandoffMessage, RoomRole,
+};
 use serde::Deserialize;
 use std::collections::VecDeque;
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// How long Studio holds onto the last `GettingMods` state while `tgg-melee`
-/// replaces itself via `tgg_restart_with` and reconnects on the same port.
+/// How long Studio holds onto the last live state while `tgg-melee` replaces
+/// itself via `tgg_restart_with` and reconnects on the same MEP-3 listener.
 const RESTART_GRACE: Duration = Duration::from_secs(12);
-/// How long an accepted socket has to send a valid `hello` before being dropped.
+/// How long an accepted socket has to finish the MEP-3 `hello` handshake.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
-/// Bound on buffered unread events or error acks if the UI is paused.
+/// Poll interval for the non-blocking accept loop so `stop()`/`Drop` exits promptly.
+const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(20);
+/// Read timeout on an authenticated MEP-3 stream so `stop()`/`Drop` exits promptly.
+const READ_POLL_TIMEOUT: Duration = Duration::from_millis(250);
+/// Write timeout for outbound MEP-3 commands.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Bound on buffered unread error acks if the UI is paused.
 const MAX_QUEUED: usize = 32;
 
-/// Live state reported by the running `tgg-melee` process.
+/// Live state reported by the running `tgg-melee` process (merged from MEP-2
+/// public status and MEP-3 authenticated session metadata/private online state).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LiveState {
     pub pid: u32,
@@ -36,7 +48,7 @@ pub struct LiveState {
     /// Active replay file path when `activity == Activity::Replay`, else empty.
     pub replay_path: String,
     pub online: Online,
-    /// Live match telemetry while `tgg_in_match()` is active, else `None`.
+    /// Live match telemetry while in a match, training, or replay, else `None`.
     pub match_state: Option<LiveMatch>,
     /// When `online.state` last entered `Searching`, used to tick the timer
     /// locally from `online.search_ms` without per-second network traffic.
@@ -45,8 +57,21 @@ pub struct LiveState {
 
 impl LiveState {
     /// Whether the connected game advertised capability `cap` in `hello`.
+    ///
+    /// Also maps standard MEP-3 capability keys (`"load_replay"` -> `"replay"`,
+    /// `"join_room"` / `"set_online"` -> `"online"`).
     pub fn has_cap(&self, cap: &str) -> bool {
-        self.caps.iter().any(|c| c == cap)
+        if self.caps.iter().any(|c| c == cap) {
+            return true;
+        }
+        match cap {
+            "replay" => self.caps.iter().any(|c| c == "load_replay"),
+            "online" => self
+                .caps
+                .iter()
+                .any(|c| c == "join_room" || c == "set_online"),
+            _ => false,
+        }
     }
 
     /// Elapsed search seconds while `online.state == OnlineState::Searching`.
@@ -71,10 +96,6 @@ pub enum Activity {
 
 impl Activity {
     pub(crate) fn parse_mep2(s: &str) -> Self {
-        Self::parse(s)
-    }
-
-    fn parse(s: &str) -> Self {
         match s {
             "match" => Self::Match,
             "training" => Self::Training,
@@ -100,21 +121,6 @@ pub enum OnlineState {
 }
 
 impl OnlineState {
-    fn parse(s: &str) -> Self {
-        match s {
-            "connecting" => Self::Connecting,
-            "signing-in" => Self::SigningIn,
-            "choosing" => Self::Choosing,
-            "searching" => Self::Searching,
-            "matched" => Self::Matched,
-            "room-waiting" => Self::RoomWaiting,
-            "room-playing" => Self::RoomPlaying,
-            "getting-mods" => Self::GettingMods,
-            "ended" => Self::Ended,
-            _ => Self::Idle,
-        }
-    }
-
     pub fn is_queue(self) -> bool {
         matches!(
             self,
@@ -176,8 +182,31 @@ pub struct SigninInfo {
     pub code: String,
 }
 
-/// Live match snapshot pushed by `tgg-melee` while in a match, training, or
-/// replay (`topic: "match"`).
+/// Private room invite and sign-in details delivered over the authenticated
+/// MEP-3 channel (`x.tgg.online_private`), intentionally excluded from public
+/// MEP-2 status streams.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct PrivateOnline {
+    #[serde(default)]
+    pub room_code: String,
+    #[serde(default)]
+    pub room_link: String,
+    #[serde(default)]
+    pub signin_url: String,
+    #[serde(default)]
+    pub signin_code: String,
+}
+
+/// Authenticated MEP-3 host session metadata held by [`Companion`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mep3Session {
+    pub pid: u32,
+    pub caps: Vec<String>,
+    pub private_online: PrivateOnline,
+    pub updated_at: Option<Instant>,
+}
+
+/// Live match snapshot pushed over MEP-2 while in a match, training, or replay.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LiveMatch {
     pub stage: String,
@@ -277,14 +306,14 @@ impl LivePlayer {
     }
 }
 
-/// One-shot events streamed from the running game (`{"type":"event",...}`).
+/// One-shot public events streamed from the running game over MEP-2.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     MatchEnded(Option<LiveMatch>),
     ReplaySaved { path: String, frames: u32 },
 }
 
-/// Commands Studio can send to the running `tgg-melee` process.
+/// Commands Studio can send to the running `tgg-melee` process over MEP-3.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     Focus,
@@ -299,32 +328,68 @@ pub enum Command {
 }
 
 impl Command {
-    fn to_json(&self, id: u32) -> String {
-        match self {
-            Self::Focus => format!("{{\"id\":{id},\"cmd\":\"focus\"}}"),
-            Self::Quit => format!("{{\"id\":{id},\"cmd\":\"quit\"}}"),
-            Self::LeaveMatch => format!("{{\"id\":{id},\"cmd\":\"leave_match\"}}"),
-            Self::StartSearch { mode } => {
-                format!(
-                    "{{\"id\":{id},\"cmd\":\"start_search\",\"mode\":{}}}",
-                    serde_json::to_string(mode).unwrap_or_else(|_| "\"vs\"".to_owned())
-                )
-            }
-            Self::StopSearch => format!("{{\"id\":{id},\"cmd\":\"stop_search\"}}"),
-            Self::HostRoom => format!("{{\"id\":{id},\"cmd\":\"host_room\"}}"),
-            Self::JoinRoom { code } => {
-                format!(
-                    "{{\"id\":{id},\"cmd\":\"join_room\",\"code\":{}}}",
-                    serde_json::to_string(code).unwrap_or_else(|_| "\"\"".to_owned())
-                )
-            }
-            Self::LeaveRoom => format!("{{\"id\":{id},\"cmd\":\"leave_room\"}}"),
-            Self::LoadReplay { path } => {
-                format!(
-                    "{{\"id\":{id},\"cmd\":\"load_replay\",\"path\":{}}}",
-                    serde_json::to_string(path).unwrap_or_else(|_| "\"\"".to_owned())
-                )
-            }
+    fn to_mep3(&self, id: u32) -> HandoffCommand {
+        let (need, action) = match self {
+            Self::Focus => (vec![Capability::Focus], HandoffAction::Focus),
+            Self::Quit => (vec![Capability::Quit], HandoffAction::Quit),
+            Self::LoadReplay { path } => (
+                vec![Capability::LoadReplay],
+                HandoffAction::LoadReplay {
+                    path: path.clone(),
+                    start_frame: None,
+                    takeover_frame: None,
+                    takeover_port: None,
+                },
+            ),
+            Self::HostRoom => (
+                vec![Capability::JoinRoom],
+                HandoffAction::JoinRoom {
+                    room_id: "new".to_owned(),
+                    role: RoomRole::Host,
+                    endpoint: None,
+                },
+            ),
+            Self::JoinRoom { code } => (
+                vec![Capability::JoinRoom],
+                HandoffAction::JoinRoom {
+                    room_id: code.clone(),
+                    role: RoomRole::Player,
+                    endpoint: None,
+                },
+            ),
+            Self::StartSearch { mode } => (
+                vec![Capability::SetOnline],
+                HandoffAction::SetOnline {
+                    state: "searching".to_owned(),
+                    queue: Some(mode.clone()),
+                },
+            ),
+            Self::StopSearch => (
+                vec![Capability::SetOnline],
+                HandoffAction::SetOnline {
+                    state: "stop_search".to_owned(),
+                    queue: None,
+                },
+            ),
+            Self::LeaveRoom => (
+                vec![Capability::SetOnline],
+                HandoffAction::SetOnline {
+                    state: "leave_room".to_owned(),
+                    queue: None,
+                },
+            ),
+            Self::LeaveMatch => (
+                vec![Capability::SetOnline],
+                HandoffAction::SetOnline {
+                    state: "leave_match".to_owned(),
+                    queue: None,
+                },
+            ),
+        };
+        HandoffCommand {
+            id: id.to_string(),
+            need,
+            action,
         }
     }
 }
@@ -333,27 +398,27 @@ impl Command {
 /// following `ok: true` ack (e.g. `Focus`) never overwrites an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ack {
-    pub id: u32,
+    pub id: String,
     pub ok: bool,
     pub reason: String,
 }
 
-/// Loopback TCP server owned by `App` for the lifetime of a launched game.
+/// MEP-3 loopback TCP controller listener owned by `App` for the lifetime of a
+/// launched `tgg-melee` session.
 pub struct Companion {
-    port: u16,
-    token: String,
+    handoff_env: String,
     stopped: Arc<AtomicBool>,
     dirty: Arc<AtomicBool>,
     next_id: AtomicU32,
-    writer: Arc<Mutex<Option<TcpStream>>>,
-    state: Arc<Mutex<Option<LiveState>>>,
+    writer: Arc<Mutex<Option<HandoffControllerWriter>>>,
+    session: Arc<Mutex<Option<Mep3Session>>>,
+    restart_hold: Arc<Mutex<Option<LiveState>>>,
     error_acks: Arc<Mutex<VecDeque<Ack>>>,
-    events: Arc<Mutex<VecDeque<Event>>>,
     restarting_until: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Companion {
-    /// Start listening on an ephemeral loopback port.
+    /// Start a MEP-3 controller listener on an ephemeral loopback TCP port.
     pub fn start(waker: Option<Arc<dyn Fn() + Send + Sync>>) -> Result<Self, String> {
         Self::start_with_hello_timeout(waker, HELLO_TIMEOUT)
     }
@@ -362,73 +427,83 @@ impl Companion {
         waker: Option<Arc<dyn Fn() + Send + Sync>>,
         hello_timeout: Duration,
     ) -> Result<Self, String> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .map_err(|e| format!("companion bind: {e}"))?;
-        let port = listener
-            .local_addr()
-            .map_err(|e| format!("companion addr: {e}"))?
-            .port();
-        let token = make_token();
+        let listener = HandoffControllerListener::bind_loopback_tcp()
+            .map_err(|e| format!("mep3 bind: {e}"))?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| format!("mep3 nonblocking: {e}"))?;
+        let handoff_env = listener.handoff_env().to_owned();
+
         let stopped = Arc::new(AtomicBool::new(false));
         let dirty = Arc::new(AtomicBool::new(false));
-        let writer: Arc<Mutex<Option<TcpStream>>> = Arc::new(Mutex::new(None));
-        let state: Arc<Mutex<Option<LiveState>>> = Arc::new(Mutex::new(None));
+        let writer: Arc<Mutex<Option<HandoffControllerWriter>>> = Arc::new(Mutex::new(None));
+        let session: Arc<Mutex<Option<Mep3Session>>> = Arc::new(Mutex::new(None));
+        let restart_hold: Arc<Mutex<Option<LiveState>>> = Arc::new(Mutex::new(None));
         let error_acks: Arc<Mutex<VecDeque<Ack>>> = Arc::new(Mutex::new(VecDeque::new()));
-        let events: Arc<Mutex<VecDeque<Event>>> = Arc::new(Mutex::new(VecDeque::new()));
         let restarting_until: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
 
         let t_stopped = stopped.clone();
         let t_dirty = dirty.clone();
-        let t_token = token.clone();
         let t_writer = writer.clone();
-        let t_state = state.clone();
+        let t_session = session.clone();
+        let t_hold = restart_hold.clone();
         let t_acks = error_acks.clone();
-        let t_events = events.clone();
         let t_restart = restarting_until.clone();
 
+        let controller_info = ClientInfo {
+            name: "tgg-studio".to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        };
+
         std::thread::Builder::new()
-            .name("companion".into())
+            .name("mep3-handoff".into())
             .spawn(move || {
-                for stream in listener.incoming().flatten() {
-                    if t_stopped.load(Ordering::Relaxed) {
-                        break;
+                while !t_stopped.load(Ordering::Relaxed) {
+                    match listener.accept(controller_info.clone(), Some(hello_timeout)) {
+                        Ok(controller) => {
+                            handle_controller(
+                                controller,
+                                &t_stopped,
+                                &t_dirty,
+                                &t_writer,
+                                &t_session,
+                                &t_hold,
+                                &t_acks,
+                                &t_restart,
+                                waker.as_deref(),
+                            );
+                        }
+                        Err(melee_handoff::Error::Io { source, .. })
+                            if source.kind() == std::io::ErrorKind::WouldBlock =>
+                        {
+                            std::thread::sleep(ACCEPT_POLL_INTERVAL);
+                        }
+                        Err(_) => {
+                            // Stalled/garbage/unauthorized pre-hello connection or transient error.
+                        }
                     }
-                    handle_client(
-                        stream,
-                        &t_token,
-                        hello_timeout,
-                        &t_stopped,
-                        &t_dirty,
-                        &t_writer,
-                        &t_state,
-                        &t_acks,
-                        &t_events,
-                        &t_restart,
-                        waker.as_deref(),
-                    );
                 }
             })
-            .map_err(|e| format!("companion thread: {e}"))?;
+            .map_err(|e| format!("mep3 thread: {e}"))?;
 
         Ok(Self {
-            port,
-            token,
+            handoff_env,
             stopped,
             dirty,
             next_id: AtomicU32::new(1),
             writer,
-            state,
+            session,
+            restart_hold,
             error_acks,
-            events,
             restarting_until,
         })
     }
 
-    /// Environment variable to pass to `tgg-melee`.
+    /// Environment variable (`MEP3_HANDOFF`) to pass to `tgg-melee`.
     pub fn env_var(&self) -> (String, OsString) {
         (
-            "TGG_COMPANION".to_owned(),
-            format!("127.0.0.1:{}:{}", self.port, self.token).into(),
+            melee_handoff::HANDOFF_ENV_VAR.to_owned(),
+            self.handoff_env.clone().into(),
         )
     }
 
@@ -442,17 +517,28 @@ impl Companion {
                 return true;
             }
             *guard = None;
-            if let Ok(mut s) = self.state.lock()
-                && self.writer.lock().ok().is_none_or(|w| w.is_none())
-                && s.take().is_some()
-            {
-                self.dirty.store(true, Ordering::Release);
+            let disconnected = self.writer.lock().ok().is_none_or(|w| w.is_none());
+            if disconnected {
+                let mut cleared = false;
+                if let Ok(mut s) = self.session.lock()
+                    && s.take().is_some()
+                {
+                    cleared = true;
+                }
+                if let Ok(mut hold) = self.restart_hold.lock()
+                    && hold.take().is_some()
+                {
+                    cleared = true;
+                }
+                if cleared {
+                    self.dirty.store(true, Ordering::Release);
+                }
             }
         }
         false
     }
 
-    /// Returns true once after any state, event, error ack, or connection
+    /// Returns true once after any MEP-3 event, error ack, or connection
     /// change arrived from `tgg-melee` since the last poll.
     pub fn take_dirty(&self) -> bool {
         let _ = self.is_restarting();
@@ -478,10 +564,58 @@ impl Companion {
         }
     }
 
-    /// Current live state snapshot, if a game is connected (or mid-restart handoff).
-    pub fn snapshot(&self) -> Option<LiveState> {
+    /// OS PID of the currently authenticated MEP-3 host, if known.
+    pub fn connected_pid(&self) -> Option<u32> {
         let _ = self.is_restarting();
-        self.state.lock().ok()?.clone()
+        self.session
+            .lock()
+            .ok()
+            .and_then(|s| s.as_ref().map(|sess| sess.pid))
+            .filter(|&pid| pid != 0)
+    }
+
+    /// Current authenticated MEP-3 session metadata, if connected or restarting.
+    #[cfg(test)]
+    pub fn session(&self) -> Option<Mep3Session> {
+        let _ = self.is_restarting();
+        self.session.lock().ok()?.clone()
+    }
+
+    /// Merge read-only MEP-2 public live state with this MEP-3 session's
+    /// authenticated metadata (`pid`, `caps`), private online details
+    /// (`room.code`, `room.link`, `signin.url`, `signin.code`), and
+    /// `tgg_restart_with` restart-grace cache.
+    pub fn merge_live(&self, mep2: Option<LiveState>) -> Option<LiveState> {
+        let restarting = self.is_restarting();
+        if restarting {
+            if let Ok(hold) = self.restart_hold.lock()
+                && let Some(mut cached) = hold.clone()
+            {
+                cached.match_state = None;
+                return Some(cached);
+            }
+            if let Some(sess) = self.session.lock().ok().and_then(|s| s.clone()) {
+                let mut live = overlay_session(mep2, &sess);
+                live.match_state = None;
+                return Some(live);
+            }
+            return mep2;
+        }
+
+        let Some(sess) = self.session.lock().ok().and_then(|s| s.clone()) else {
+            return mep2;
+        };
+
+        let matching_mep2 = mep2.filter(|m| sess.pid == 0 || m.pid == 0 || m.pid == sess.pid);
+        let has_mep2 = matching_mep2.is_some();
+        let live = overlay_session(matching_mep2, &sess);
+
+        if let Ok(mut hold) = self.restart_hold.lock()
+            && (has_mep2 || hold.is_none())
+        {
+            *hold = Some(live.clone());
+        }
+        Some(live)
     }
 
     /// Pop the oldest failed command ack, if any.
@@ -489,28 +623,20 @@ impl Companion {
         self.error_acks.lock().ok()?.pop_front()
     }
 
-    /// Drain all pending one-shot events received since the last call.
-    pub fn drain_events(&self) -> Vec<Event> {
-        let Ok(mut guard) = self.events.lock() else {
-            return Vec::new();
-        };
-        guard.drain(..).collect()
-    }
-
-    /// Send a command to the connected game. Returns `true` if written.
+    /// Send a MEP-3 command to the connected game. Returns `true` if written.
     pub fn send(&self, cmd: Command) -> bool {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let line = cmd.to_json(id);
+        let handoff_cmd = cmd.to_mep3(id);
         let Ok(mut guard) = self.writer.lock() else {
             return false;
         };
-        let Some(stream) = guard.as_mut() else {
+        let Some(writer) = guard.as_mut() else {
             return false;
         };
-        writeln!(stream, "{line}").is_ok() && stream.flush().is_ok()
+        writer.send_command_async(&handoff_cmd).is_ok()
     }
 
-    /// Shut down the server and drop any active connection.
+    /// Shut down the listener and drop any active connection.
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Relaxed);
         if let Ok(mut guard) = self.restarting_until.lock() {
@@ -519,11 +645,12 @@ impl Companion {
         if let Ok(mut guard) = self.writer.lock() {
             *guard = None;
         }
-        if let Ok(mut guard) = self.state.lock() {
+        if let Ok(mut guard) = self.session.lock() {
             *guard = None;
         }
-        // Wake the blocking `accept()` so the listener thread exits promptly.
-        let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
+        if let Ok(mut guard) = self.restart_hold.lock() {
+            *guard = None;
+        }
     }
 }
 
@@ -533,161 +660,33 @@ impl Drop for Companion {
     }
 }
 
-fn make_token() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    let a = RandomState::new().build_hasher().finish();
-    let b = RandomState::new().build_hasher().finish();
-    format!("{a:016x}{b:016x}")
-}
-
-#[derive(Deserialize)]
-struct WireMsg {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    v: u32,
-    #[serde(default)]
-    token: String,
-    #[serde(default)]
-    pid: u32,
-    #[serde(default)]
-    mod_set_id: String,
-    #[serde(default)]
-    caps: Vec<String>,
-    #[serde(default)]
-    topic: String,
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    data: serde_json::Value,
-    #[serde(default)]
-    id: u32,
-    #[serde(default)]
-    ok: bool,
-    #[serde(default)]
-    reason: String,
-}
-
-#[derive(Default, Deserialize)]
-struct WireSession {
-    #[serde(default)]
-    activity: String,
-    #[serde(default)]
-    mod_set_id: String,
-    #[serde(default)]
-    replay_path: String,
-}
-
-#[derive(Default, Deserialize)]
-struct WireOnline {
-    #[serde(default)]
-    state: String,
-    #[serde(default)]
-    queue_label: String,
-    #[serde(default)]
-    search_ms: u64,
-    #[serde(default)]
-    players: Vec<String>,
-    #[serde(default)]
-    room: WireRoom,
-    #[serde(default)]
-    signin: SigninInfo,
-    #[serde(default)]
-    why: String,
-}
-
-#[derive(Default, Deserialize)]
-struct WireRoom {
-    #[serde(default)]
-    code: String,
-    #[serde(default)]
-    link: String,
-    #[serde(default)]
-    host: String,
-    #[serde(default)]
-    players: Vec<String>,
-    #[serde(default)]
-    max: u32,
-}
-
-#[derive(Default, Deserialize)]
-struct WireMatch {
-    #[serde(default)]
-    stage: String,
-    #[serde(default)]
-    stage_name: String,
-    #[serde(default)]
-    stage_id: i32,
-    #[serde(default)]
-    match_kind: String,
-    #[serde(default)]
-    timer_secs: Option<u32>,
-    #[serde(default)]
-    time_limit: u32,
-    #[serde(default)]
-    teams: bool,
-    #[serde(default)]
-    paused: bool,
-    #[serde(default)]
-    players: Vec<WirePlayer>,
-}
-
-#[derive(Default, Deserialize)]
-struct WirePlayer {
-    #[serde(default)]
-    port: u8,
-    #[serde(default)]
-    kind: String,
-    #[serde(default)]
-    character: String,
-    #[serde(default)]
-    character_id: i32,
-    #[serde(default)]
-    costume: u8,
-    #[serde(default)]
-    stocks: u8,
-    #[serde(default)]
-    percent: u32,
-    #[serde(default)]
-    team: u8,
-}
-
-#[derive(Default, Deserialize)]
-struct WireReplaySaved {
-    #[serde(default)]
-    path: String,
-    #[serde(default)]
-    frames: u32,
-}
-
-impl From<WireMatch> for LiveMatch {
-    fn from(m: WireMatch) -> Self {
-        Self {
-            stage: m.stage,
-            stage_name: m.stage_name,
-            stage_id: u16::try_from(m.stage_id).ok(),
-            match_kind: m.match_kind,
-            timer_secs: m.timer_secs,
-            time_limit: m.time_limit,
-            teams: m.teams,
-            paused: m.paused,
-            players: m
-                .players
-                .into_iter()
-                .map(|p| LivePlayer {
-                    port: p.port,
-                    kind: p.kind,
-                    character: p.character,
-                    character_id: u8::try_from(p.character_id).ok(),
-                    costume: p.costume,
-                    stocks: p.stocks,
-                    percent: p.percent,
-                    team: p.team,
-                })
-                .collect(),
+fn overlay_session(mep2: Option<LiveState>, sess: &Mep3Session) -> LiveState {
+    let mut live = match mep2 {
+        Some(mut m) => {
+            if sess.pid != 0 {
+                m.pid = sess.pid;
+            }
+            let mut caps = sess.caps.clone();
+            for cap in m.caps {
+                if !caps.contains(&cap) {
+                    caps.push(cap);
+                }
+            }
+            m.caps = caps;
+            m
         }
-    }
+        None => LiveState {
+            pid: sess.pid,
+            caps: sess.caps.clone(),
+            updated_at: sess.updated_at,
+            ..LiveState::default()
+        },
+    };
+    live.online.room.code = sess.private_online.room_code.clone();
+    live.online.room.link = sess.private_online.room_link.clone();
+    live.online.signin.url = sess.private_online.signin_url.clone();
+    live.online.signin.code = sess.private_online.signin_code.clone();
+    live
 }
 
 fn push_bounded<T>(queue: &mut VecDeque<T>, item: T) {
@@ -705,356 +704,442 @@ fn mark_dirty(dirty: &AtomicBool, waker: Option<&(dyn Fn() + Send + Sync)>) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn handle_client(
-    stream: TcpStream,
-    expected_token: &str,
-    hello_timeout: Duration,
+fn handle_controller(
+    controller: HandoffController,
     stopped: &AtomicBool,
     dirty: &AtomicBool,
-    writer: &Mutex<Option<TcpStream>>,
-    state: &Mutex<Option<LiveState>>,
+    writer: &Mutex<Option<HandoffControllerWriter>>,
+    session: &Mutex<Option<Mep3Session>>,
+    restart_hold: &Mutex<Option<LiveState>>,
     error_acks: &Mutex<VecDeque<Ack>>,
-    events: &Mutex<VecDeque<Event>>,
     restarting_until: &Mutex<Option<Instant>>,
     waker: Option<&(dyn Fn() + Send + Sync)>,
 ) {
-    let _ = stream.set_nodelay(true);
-    let _ = stream.set_read_timeout(Some(hello_timeout));
-    let Ok(write_half) = stream.try_clone() else {
-        return;
-    };
-    let mut write_half = Some(write_half);
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    let mut authed = false;
+    let (mut reader, write_half) = controller.split();
+    let _ = reader.set_read_timeout(Some(READ_POLL_TIMEOUT));
+    let _ = write_half.set_write_timeout(Some(WRITE_TIMEOUT));
+
+    let pid = reader.peer_hello().pid.unwrap_or(0);
+    let caps: Vec<String> = reader
+        .peer_hello()
+        .capabilities
+        .iter()
+        .map(|c| c.as_str().to_owned())
+        .collect();
+
+    if let Ok(mut r) = restarting_until.lock() {
+        *r = None;
+    }
+    if let Ok(mut hold) = restart_hold.lock() {
+        *hold = None;
+    }
+    if let Ok(mut s) = session.lock() {
+        *s = Some(Mep3Session {
+            pid,
+            caps,
+            private_online: PrivateOnline::default(),
+            updated_at: Some(Instant::now()),
+        });
+    }
+    if let Ok(mut w) = writer.lock() {
+        *w = Some(write_half);
+    }
+    mark_dirty(dirty, waker);
+
     let mut restarting = false;
 
-    loop {
-        if stopped.load(Ordering::Relaxed) {
-            break;
-        }
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let Ok(msg) = serde_json::from_str::<WireMsg>(line.trim()) else {
-            if !authed {
-                break;
-            }
-            continue;
-        };
-        if !authed {
-            if msg.kind == "hello" && msg.v == 2 && msg.token == expected_token {
-                authed = true;
-                let _ = reader.get_ref().set_read_timeout(None);
-                if let Ok(mut r) = restarting_until.lock() {
-                    *r = None;
-                }
-                if let Ok(mut w) = writer.lock() {
-                    *w = write_half.take();
-                }
-                if let Ok(mut s) = state.lock() {
-                    *s = Some(LiveState {
-                        pid: msg.pid,
-                        mod_set_id: msg.mod_set_id,
-                        caps: msg.caps,
-                        activity: Activity::Menu,
-                        replay_path: String::new(),
-                        online: Online::default(),
-                        match_state: None,
-                        updated_at: Some(Instant::now()),
-                    });
-                }
-                mark_dirty(dirty, waker);
-            } else {
-                break;
-            }
-            continue;
-        }
-        match msg.kind.as_str() {
-            "restarting" => {
-                restarting = true;
-                if let Ok(mut r) = restarting_until.lock() {
-                    *r = Some(Instant::now() + RESTART_GRACE);
-                }
-                if let Ok(mut s) = state.lock()
-                    && let Some(live) = s.as_mut()
-                {
-                    live.online.state = OnlineState::GettingMods;
-                    live.match_state = None;
-                }
-                mark_dirty(dirty, waker);
-                break;
-            }
-            "state" => {
-                let mut changed = false;
-                if let Ok(mut s) = state.lock()
-                    && let Some(live) = s.as_mut()
-                {
-                    match msg.topic.as_str() {
-                        "session" => {
-                            if let Ok(sess) = serde_json::from_value::<WireSession>(msg.data) {
-                                live.activity = Activity::parse(&sess.activity);
-                                live.mod_set_id = sess.mod_set_id;
-                                live.replay_path = sess.replay_path;
-                                changed = true;
-                            }
-                        }
-                        "online" => {
-                            if let Ok(online) = serde_json::from_value::<WireOnline>(msg.data) {
-                                live.online = Online {
-                                    state: OnlineState::parse(&online.state),
-                                    queue_label: online.queue_label,
-                                    search_ms: online.search_ms,
-                                    players: online.players,
-                                    room: RoomInfo {
-                                        code: online.room.code,
-                                        link: online.room.link,
-                                        host: online.room.host,
-                                        players: online.room.players,
-                                        max: online.room.max,
-                                    },
-                                    signin: online.signin,
-                                    why: online.why,
-                                };
-                                live.updated_at = Some(Instant::now());
-                                changed = true;
-                            }
-                        }
-                        "match" => {
-                            if msg.data.is_null() {
-                                live.match_state = None;
-                                changed = true;
-                            } else if let Ok(m) =
-                                serde_json::from_value::<melee_status::MatchState>(msg.data.clone())
-                            {
-                                live.match_state = Some(m.into());
-                                changed = true;
-                            } else if let Ok(m) = serde_json::from_value::<WireMatch>(msg.data) {
-                                live.match_state = Some(m.into());
-                                changed = true;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                if changed {
-                    mark_dirty(dirty, waker);
-                }
-            }
-            "event" => {
-                let ev = match msg.name.as_str() {
-                    "match_ended" => {
-                        let summary = if let Ok(me) = serde_json::from_value::<
-                            melee_status::MatchEndedEvent,
-                        >(msg.data.clone())
-                        {
-                            me.match_state.map(LiveMatch::from)
-                        } else if msg.data.is_object()
-                            && msg.data.as_object().is_some_and(|o| !o.is_empty())
-                        {
-                            serde_json::from_value::<WireMatch>(msg.data)
-                                .ok()
-                                .map(LiveMatch::from)
-                        } else {
-                            None
-                        };
-                        Some(Event::MatchEnded(summary))
-                    }
-                    "replay_saved" => serde_json::from_value::<WireReplaySaved>(msg.data)
-                        .ok()
-                        .filter(|r| !r.path.is_empty())
-                        .map(|r| Event::ReplaySaved {
-                            path: r.path,
-                            frames: r.frames,
-                        }),
-                    _ => None,
-                };
-                if let Some(ev) = ev {
-                    if let Ok(mut q) = events.lock() {
-                        push_bounded(&mut q, ev);
+    while !stopped.load(Ordering::Relaxed) {
+        match reader.next_message() {
+            Ok(Some(HandoffMessage::Ack(ack))) => {
+                if !ack.ok {
+                    let reason = ack
+                        .message
+                        .filter(|m| !m.is_empty())
+                        .unwrap_or_else(|| ack.code.as_str().to_owned());
+                    if let Ok(mut a) = error_acks.lock() {
+                        push_bounded(
+                            &mut a,
+                            Ack {
+                                id: ack.id,
+                                ok: false,
+                                reason,
+                            },
+                        );
                     }
                     mark_dirty(dirty, waker);
                 }
             }
-            "ack" if !msg.ok => {
-                if let Ok(mut a) = error_acks.lock() {
-                    push_bounded(
-                        &mut a,
-                        Ack {
-                            id: msg.id,
-                            ok: false,
-                            reason: msg.reason,
-                        },
-                    );
+            Ok(Some(HandoffMessage::Event(ev))) => match ev.event.as_str() {
+                "restarting" => {
+                    restarting = true;
+                    if let Ok(mut r) = restarting_until.lock() {
+                        *r = Some(Instant::now() + RESTART_GRACE);
+                    }
+                    if let Ok(mut hold) = restart_hold.lock()
+                        && let Some(live) = hold.as_mut()
+                    {
+                        live.match_state = None;
+                    }
+                    mark_dirty(dirty, waker);
+                    break;
                 }
-                mark_dirty(dirty, waker);
+                "x.tgg.online_private" => {
+                    if let Ok(private) = serde_json::from_value::<PrivateOnline>(ev.data)
+                        && let Ok(mut s) = session.lock()
+                        && let Some(sess) = s.as_mut()
+                    {
+                        sess.private_online = private;
+                        mark_dirty(dirty, waker);
+                    }
+                }
+                _ => {}
+            },
+            Ok(Some(HandoffMessage::Hello(_) | HandoffMessage::Command(_))) => {}
+            Ok(None) => break,
+            Err(melee_handoff::Error::Io { source, .. })
+                if matches!(
+                    source.kind(),
+                    std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
             }
-            _ => {}
+            Err(_) => break,
         }
     }
 
-    if authed {
-        if let Ok(mut w) = writer.lock() {
-            *w = None;
+    if let Ok(mut w) = writer.lock() {
+        *w = None;
+    }
+
+    let was_getting_mods = restart_hold.lock().ok().is_some_and(|h| {
+        h.as_ref()
+            .is_some_and(|l| l.online.state == OnlineState::GettingMods)
+    });
+    let keep_for_restart = restarting || was_getting_mods;
+    if keep_for_restart && !stopped.load(Ordering::Relaxed) {
+        if let Ok(mut r) = restarting_until.lock() {
+            *r = Some(Instant::now() + RESTART_GRACE);
         }
-        // If the game signaled a restart or dropped while getting mods, keep the
-        // last snapshot alive across the `tgg_restart_with` handoff window.
-        let keep_for_restart = restarting
-            || state.lock().ok().is_some_and(|s| {
-                s.as_ref()
-                    .is_some_and(|l| l.online.state == OnlineState::GettingMods)
-            });
-        if keep_for_restart && !stopped.load(Ordering::Relaxed) {
-            if let Ok(mut r) = restarting_until.lock() {
-                *r = Some(Instant::now() + RESTART_GRACE);
-            }
-        } else if let Ok(mut s) = state.lock() {
+        if let Ok(mut hold) = restart_hold.lock()
+            && let Some(live) = hold.as_mut()
+        {
+            live.match_state = None;
+        }
+    } else {
+        if let Ok(mut s) = session.lock() {
             *s = None;
         }
-        mark_dirty(dirty, waker);
+        if let Ok(mut hold) = restart_hold.lock() {
+            *hold = None;
+        }
     }
+    mark_dirty(dirty, waker);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use melee_handoff::{
+        Ack as HandoffAck, AckCode, HandoffEndpoint, HandoffEvent, HandoffHost, parse_handoff_env,
+    };
+    use std::io::Write;
+    use std::net::TcpStream;
+
+    fn test_caps() -> Vec<Capability> {
+        vec![
+            Capability::Focus,
+            Capability::Quit,
+            Capability::LoadReplay,
+            Capability::JoinRoom,
+            Capability::SetOnline,
+            Capability::Other("online".into()),
+            Capability::Other("replay".into()),
+            Capability::Other("replay_record".into()),
+        ]
+    }
+
+    fn connect_host(env_val: &str, caps: Vec<Capability>) -> HandoffHost {
+        let mut host = HandoffHost::connect_env(
+            env_val,
+            ClientInfo {
+                name: "tgg-melee".into(),
+                version: "0.2.0-test".into(),
+            },
+            caps,
+        )
+        .expect("connect host");
+        for _ in 0..80 {
+            host.poll();
+            if host.controller_count() > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(host.controller_count(), 1, "host authenticated controller");
+        host
+    }
+
+    fn next_cmd(host: &mut HandoffHost) -> melee_handoff::PendingCommand {
+        for _ in 0..80 {
+            host.poll();
+            if let Some(cmd) = host.next_command() {
+                return cmd;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("expected MEP-3 command on host");
+    }
 
     #[test]
-    fn handshake_topics_events_and_error_ack_queue() {
+    fn handshake_commands_private_online_and_error_ack_queue() {
         let server = Companion::start(None).expect("start companion");
         let (key, val) = server.env_var();
-        assert_eq!(key, "TGG_COMPANION");
-        let val = val.to_string_lossy();
-        let parts: Vec<&str> = val.split(':').collect();
-        assert_eq!(parts.len(), 3);
-        let port: u16 = parts[1].parse().unwrap();
-        let token = parts[2];
+        assert_eq!(key, "MEP3_HANDOFF");
+        let env_str = val.to_string_lossy().into_owned();
+        assert!(parse_handoff_env(&env_str).is_ok());
 
-        let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect");
-        client
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        writeln!(
-            client,
-            "{{\"type\":\"hello\",\"v\":2,\"token\":\"{token}\",\"pid\":42,\"mod_set_id\":\"abc\",\"caps\":[\"match\",\"events\",\"online\",\"replay\"]}}"
-        )
-        .unwrap();
-        writeln!(
-            client,
-            "{{\"type\":\"state\",\"topic\":\"online\",\"data\":{{\"state\":\"searching\",\"queue_label\":\"Competitive\",\"search_ms\":5000}}}}"
-        )
-        .unwrap();
-        writeln!(
-            client,
-            "{{\"type\":\"state\",\"topic\":\"match\",\"data\":{{\"stage\":\"melee/battlefield\",\"stage_name\":\"Battlefield\",\"stage_id\":31,\"match_kind\":\"stock\",\"timer_secs\":420,\"time_limit\":480,\"teams\":false,\"paused\":false,\"players\":[{{\"port\":1,\"kind\":\"human\",\"character\":\"melee/fox\",\"character_id\":2,\"costume\":0,\"stocks\":3,\"percent\":48,\"team\":0}}]}}}}"
-        )
-        .unwrap();
+        let mut host = connect_host(&env_str, test_caps());
 
-        let mut got = None;
+        let mut sess = None;
         for _ in 0..40 {
-            if let Some(s) = server.snapshot()
-                && s.online.state == OnlineState::Searching
-                && s.match_state.is_some()
-            {
-                got = Some(s);
+            if let Some(s) = server.session() {
+                sess = Some(s);
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let s = got.expect("received searching + match state");
-        assert_eq!(s.pid, 42);
-        assert!(s.has_cap("online"));
-        assert!(s.has_cap("replay"));
-        assert_eq!(s.online.queue_label, "Competitive");
-        assert!(s.search_secs() >= 5);
-        let m = s.match_state.expect("live match");
-        assert_eq!(m.display_stage(), "Battlefield");
-        assert_eq!(m.timer_secs, Some(420));
-        assert_eq!(m.players.len(), 1);
-        assert_eq!(m.players[0].display_character(), "Fox");
-        assert_eq!(m.players[0].stocks, 3);
-        assert_eq!(m.players[0].percent, 48);
+        let s = sess.expect("authenticated MEP-3 session");
+        assert_eq!(s.pid, std::process::id());
+
+        // Emitting private online details + unknown x.* event overlays cleanly on MEP-2 state.
+        let unknown = HandoffEvent::new("x.future.ignored", serde_json::json!({"ok": true}))
+            .expect("unknown event");
+        assert_eq!(host.emit_event(&unknown), 1);
+        let priv_ev = HandoffEvent::new(
+            "x.tgg.online_private",
+            serde_json::json!({
+                "room_code": "KFXD",
+                "room_link": "textures-gg://join/KFXD",
+                "signin_url": "https://textures.gg/device",
+                "signin_code": "WXYZ-1234",
+            }),
+        )
+        .expect("private online event");
+        assert_eq!(host.emit_event(&priv_ev), 1);
+
+        let mut got_private = false;
+        for _ in 0..40 {
+            if server
+                .session()
+                .is_some_and(|s| s.private_online.room_code == "KFXD")
+            {
+                got_private = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(got_private, "received x.tgg.online_private");
+
+        let mep2_public = LiveState {
+            pid: std::process::id(),
+            mod_set_id: "abc".into(),
+            caps: vec!["match".into()],
+            activity: Activity::Menu,
+            replay_path: String::new(),
+            online: Online {
+                state: OnlineState::RoomWaiting,
+                room: RoomInfo {
+                    host: "saavy".into(),
+                    players: vec!["saavy".into()],
+                    max: 4,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            match_state: None,
+            updated_at: Some(Instant::now()),
+        };
+        let merged = server.merge_live(Some(mep2_public)).expect("merged state");
+        assert_eq!(merged.mod_set_id, "abc");
+        assert!(merged.has_cap("online"));
+        assert!(merged.has_cap("replay"));
+        assert!(merged.has_cap("replay_record"));
+        assert!(merged.has_cap("match"));
+        assert_eq!(merged.online.room.host, "saavy");
+        assert_eq!(merged.online.room.code, "KFXD");
+        assert_eq!(merged.online.room.link, "textures-gg://join/KFXD");
+        assert_eq!(merged.online.signin.url, "https://textures.gg/device");
+        assert_eq!(merged.online.signin.code, "WXYZ-1234");
+
+        // Verify all MEP-3 command mappings.
+        assert!(server.send(Command::LoadReplay {
+            path: "/tmp/next.slp".into(),
+        }));
+        let pending = next_cmd(&mut host);
+        assert_eq!(pending.command.need, vec![Capability::LoadReplay]);
+        assert_eq!(
+            pending.command.action,
+            HandoffAction::LoadReplay {
+                path: "/tmp/next.slp".into(),
+                start_frame: None,
+                takeover_frame: None,
+                takeover_port: None,
+            }
+        );
 
         // Failed ack followed immediately by ok: true ack (e.g. Focus) MUST preserve the error!
-        writeln!(
-            client,
-            "{{\"type\":\"ack\",\"id\":1,\"ok\":false,\"reason\":\"in-match\"}}"
+        host.send_ack(
+            pending.conn_id,
+            HandoffAck::err(pending.command.id, AckCode::Rejected, Some("in-match")),
         )
         .unwrap();
-        writeln!(client, "{{\"type\":\"ack\",\"id\":2,\"ok\":true}}").unwrap();
-        writeln!(
-            client,
-            "{{\"type\":\"event\",\"name\":\"replay_saved\",\"data\":{{\"path\":\"/tmp/new.slp\",\"frames\":3600}}}}"
-        )
-        .unwrap();
-        writeln!(
-            client,
-            "{{\"type\":\"state\",\"topic\":\"match\",\"data\":null}}"
+        assert!(server.send(Command::Focus));
+        let focus_cmd = next_cmd(&mut host);
+        assert_eq!(focus_cmd.command.action, HandoffAction::Focus);
+        assert_eq!(focus_cmd.command.need, vec![Capability::Focus]);
+        host.send_ack(
+            focus_cmd.conn_id,
+            HandoffAck::ok(focus_cmd.command.id, None::<&str>, None),
         )
         .unwrap();
 
-        let mut cleared = false;
+        let mut err = None;
         for _ in 0..40 {
-            if server.snapshot().is_some_and(|s| s.match_state.is_none()) {
-                cleared = true;
+            if let Some(a) = server.take_error_ack() {
+                err = Some(a);
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(cleared, "match_state cleared on null");
-        let err = server.take_error_ack().expect("error ack preserved");
-        assert_eq!(err.id, 1);
+        let err = err.expect("error ack preserved");
+        assert_eq!(err.id, "1");
+        assert!(!err.ok);
         assert_eq!(err.reason, "in-match");
         assert!(server.take_error_ack().is_none());
 
-        let events = server.drain_events();
+        // Check remaining command mappings.
+        assert!(server.send(Command::HostRoom));
+        let host_room = next_cmd(&mut host);
+        assert_eq!(host_room.command.need, vec![Capability::JoinRoom]);
         assert_eq!(
-            events,
-            vec![Event::ReplaySaved {
-                path: "/tmp/new.slp".to_owned(),
-                frames: 3600,
-            }]
+            host_room.command.action,
+            HandoffAction::JoinRoom {
+                room_id: "new".into(),
+                role: RoomRole::Host,
+                endpoint: None,
+            }
         );
 
-        assert!(server.send(Command::LoadReplay {
-            path: "/tmp/next.slp".to_owned()
+        assert!(server.send(Command::JoinRoom {
+            code: "KFXD".into()
         }));
-        let mut line = String::new();
-        BufReader::new(&client).read_line(&mut line).unwrap();
-        assert!(line.contains("\"cmd\":\"load_replay\""));
-        assert!(line.contains("\"/tmp/next.slp\""));
+        let join_room = next_cmd(&mut host);
+        assert_eq!(join_room.command.need, vec![Capability::JoinRoom]);
+        assert_eq!(
+            join_room.command.action,
+            HandoffAction::JoinRoom {
+                room_id: "KFXD".into(),
+                role: RoomRole::Player,
+                endpoint: None,
+            }
+        );
+
+        assert!(server.send(Command::StartSearch { mode: "vs".into() }));
+        let search = next_cmd(&mut host);
+        assert_eq!(search.command.need, vec![Capability::SetOnline]);
+        assert_eq!(
+            search.command.action,
+            HandoffAction::SetOnline {
+                state: "searching".into(),
+                queue: Some("vs".into()),
+            }
+        );
+
+        assert!(server.send(Command::StopSearch));
+        assert_eq!(
+            next_cmd(&mut host).command.action,
+            HandoffAction::SetOnline {
+                state: "stop_search".into(),
+                queue: None,
+            }
+        );
+
+        assert!(server.send(Command::LeaveRoom));
+        assert_eq!(
+            next_cmd(&mut host).command.action,
+            HandoffAction::SetOnline {
+                state: "leave_room".into(),
+                queue: None,
+            }
+        );
+
+        assert!(server.send(Command::LeaveMatch));
+        assert_eq!(
+            next_cmd(&mut host).command.action,
+            HandoffAction::SetOnline {
+                state: "leave_match".into(),
+                queue: None,
+            }
+        );
+
+        assert!(server.send(Command::Quit));
+        let quit = next_cmd(&mut host);
+        assert_eq!(quit.command.need, vec![Capability::Quit]);
+        assert_eq!(quit.command.action, HandoffAction::Quit);
     }
 
     #[test]
     fn restart_handoff_preserves_state_across_reconnect() {
         let server = Companion::start(None).expect("start companion");
         let (_, val) = server.env_var();
-        let val = val.to_string_lossy();
-        let parts: Vec<&str> = val.split(':').collect();
-        let port: u16 = parts[1].parse().unwrap();
-        let token = parts[2];
+        let env_str = val.to_string_lossy().into_owned();
 
-        // First process connects, reports getting-mods, signals restarting, and drops.
+        // First process connects, reports getting-mods via MEP-2 + private code via MEP-3,
+        // emits `restarting`, and drops.
         {
-            let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect 1");
-            writeln!(
-                client,
-                "{{\"type\":\"hello\",\"v\":2,\"token\":\"{token}\",\"pid\":100,\"mod_set_id\":\"old\",\"caps\":[\"match\",\"events\",\"online\"]}}"
+            let mut host = connect_host(&env_str, test_caps());
+            let priv_ev = HandoffEvent::new(
+                "x.tgg.online_private",
+                serde_json::json!({ "room_code": "KFXD" }),
             )
             .unwrap();
-            writeln!(
-                client,
-                "{{\"type\":\"state\",\"topic\":\"online\",\"data\":{{\"state\":\"getting-mods\",\"room\":{{\"code\":\"KFXD\",\"host\":\"saavy\"}}}}}}"
-            )
-            .unwrap();
-            writeln!(client, "{{\"type\":\"restarting\"}}").unwrap();
-            client.flush().unwrap();
+            assert_eq!(host.emit_event(&priv_ev), 1);
+
+            for _ in 0..40 {
+                if server
+                    .session()
+                    .is_some_and(|s| s.private_online.room_code == "KFXD")
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+
+            let getting_mods = LiveState {
+                pid: std::process::id(),
+                mod_set_id: "old".into(),
+                online: Online {
+                    state: OnlineState::GettingMods,
+                    room: RoomInfo {
+                        host: "saavy".into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let merged = server.merge_live(Some(getting_mods)).expect("merged");
+            assert_eq!(merged.online.state, OnlineState::GettingMods);
+            assert_eq!(merged.online.room.code, "KFXD");
+
+            let restarting = HandoffEvent::new("restarting", serde_json::json!({})).unwrap();
+            assert_eq!(host.emit_event(&restarting), 1);
+            std::thread::sleep(Duration::from_millis(30));
         }
 
-        // Wait until the server enters restarting grace; snapshot MUST stay GettingMods!
         for _ in 0..40 {
             if server.is_restarting() {
                 break;
@@ -1063,38 +1148,54 @@ mod tests {
         }
         assert!(server.is_restarting());
         assert!(server.has_live_connection());
-        let held = server.snapshot().expect("state preserved during restart");
+        let held = server
+            .merge_live(None)
+            .expect("state preserved during restart");
         assert_eq!(held.online.state, OnlineState::GettingMods);
         assert_eq!(held.online.room.host, "saavy");
+        assert_eq!(held.online.room.code, "KFXD");
 
-        // Replacement process connects back on the same port with new PID & mod set.
-        let mut next = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect 2");
-        writeln!(
-            next,
-            "{{\"type\":\"hello\",\"v\":2,\"token\":\"{token}\",\"pid\":200,\"mod_set_id\":\"host_set\",\"caps\":[\"match\",\"events\",\"online\"]}}"
+        // Replacement process reconnects on the same MEP3_HANDOFF listener.
+        let mut next = connect_host(&env_str, test_caps());
+        let priv_ev = HandoffEvent::new(
+            "x.tgg.online_private",
+            serde_json::json!({ "room_code": "KFXD" }),
         )
         .unwrap();
-        writeln!(
-            next,
-            "{{\"type\":\"state\",\"topic\":\"online\",\"data\":{{\"state\":\"room-waiting\",\"room\":{{\"code\":\"KFXD\",\"host\":\"saavy\",\"players\":[\"saavy\",\"me\"],\"max\":4}}}}}}"
-        )
-        .unwrap();
+        assert_eq!(next.emit_event(&priv_ev), 1);
 
-        let mut reconnected = None;
         for _ in 0..40 {
-            if let Some(s) = server.snapshot()
-                && s.pid == 200
-                && s.online.state == OnlineState::RoomWaiting
+            if !server.is_restarting()
+                && server
+                    .session()
+                    .is_some_and(|s| s.private_online.room_code == "KFXD")
             {
-                reconnected = Some(s);
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let s = reconnected.expect("reconnected process state");
         assert!(!server.is_restarting());
-        assert_eq!(s.mod_set_id, "host_set");
-        assert_eq!(s.online.room.players, vec!["saavy", "me"]);
+        let reconnected = server
+            .merge_live(Some(LiveState {
+                pid: std::process::id(),
+                mod_set_id: "host_set".into(),
+                online: Online {
+                    state: OnlineState::RoomWaiting,
+                    room: RoomInfo {
+                        host: "saavy".into(),
+                        players: vec!["saavy".into(), "me".into()],
+                        max: 4,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                ..Default::default()
+            }))
+            .expect("reconnected state");
+        assert_eq!(reconnected.mod_set_id, "host_set");
+        assert_eq!(reconnected.online.state, OnlineState::RoomWaiting);
+        assert_eq!(reconnected.online.room.code, "KFXD");
+        assert_eq!(reconnected.online.room.players, vec!["saavy", "me"]);
     }
 
     #[test]
@@ -1102,47 +1203,42 @@ mod tests {
         let server = Companion::start_with_hello_timeout(None, Duration::from_millis(60))
             .expect("start companion");
         let (_, val) = server.env_var();
-        let val = val.to_string_lossy();
-        let parts: Vec<&str> = val.split(':').collect();
-        let port: u16 = parts[1].parse().unwrap();
-        let token = parts[2];
+        let env_str = val.to_string_lossy().into_owned();
+        let target = parse_handoff_env(&env_str).expect("parse env");
+        let HandoffEndpoint::Tcp(addr) = target.endpoint else {
+            panic!("expected loopback TCP endpoint");
+        };
 
         // 1. Stalled socket that never sends hello must time out.
-        let _stalled = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect stalled");
+        let _stalled = TcpStream::connect(addr).expect("connect stalled");
 
         // 2. Non-JSON garbage before hello must be rejected immediately.
-        let mut garbage = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect garbage");
+        let mut garbage = TcpStream::connect(addr).expect("connect garbage");
         writeln!(garbage, "not json").unwrap();
 
-        // 3. Real game connects after both and authenticates cleanly.
-        let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect real");
-        writeln!(
-            client,
-            "{{\"type\":\"hello\",\"v\":2,\"token\":\"{token}\",\"pid\":303,\"mod_set_id\":\"ok\",\"caps\":[\"match\"]}}"
-        )
-        .unwrap();
+        // 3. Real MEP-3 host connects after both and authenticates cleanly.
+        let mut host = connect_host(&env_str, vec![Capability::Focus]);
 
-        let mut authed = None;
-        for _ in 0..40 {
-            if let Some(s) = server.snapshot()
-                && s.pid == 303
-            {
-                authed = Some(s);
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(15));
-        }
-        assert!(
-            authed.is_some(),
-            "real client authenticated after stalled/garbage clients"
-        );
-
-        // 4. After hello, read timeout is cleared so an idle game stays connected past 60 ms.
+        // 4. After hello, an idle game stays connected past the 60 ms hello timeout.
         std::thread::sleep(Duration::from_millis(120));
         assert!(
             server.has_live_connection(),
             "authed connection stays alive past hello timeout"
         );
         assert!(server.send(Command::Focus));
+        assert_eq!(next_cmd(&mut host).command.action, HandoffAction::Focus);
+    }
+
+    #[test]
+    fn has_cap_recognizes_standard_mep3_capability_aliases() {
+        let live = LiveState {
+            caps: vec!["load_replay".into(), "join_room".into()],
+            ..Default::default()
+        };
+        assert!(live.has_cap("replay"));
+        assert!(live.has_cap("load_replay"));
+        assert!(live.has_cap("online"));
+        assert!(live.has_cap("join_room"));
+        assert!(!live.has_cap("replay_record"));
     }
 }

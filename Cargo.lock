@@ -2165,6 +2165,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "melee-handoff"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc40a2147ea169a99dd8d23109ca46b5b32f5102445980d1c17a1c79c921cc64"
+dependencies = [
+ "getrandom 0.4.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "melee-pack"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4043,6 +4055,7 @@ dependencies = [
  "hsd-render",
  "image",
  "melee-dat",
+ "melee-handoff",
  "melee-status",
  "rune",
  "serde",

@@ -12,18 +12,21 @@ use melee_status::{
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const DISCOVER_INTERVAL: Duration = Duration::from_millis(1000);
 const READ_POLL_TIMEOUT: Duration = Duration::from_millis(250);
 const MAX_QUEUED: usize = 32;
 
-/// Background MEP-2 observer that tracks the first reachable local Melee host.
+/// Background MEP-2 observer that tracks a reachable local Melee host
+/// (preferring a launcher-pinned PID when set via [`Mep2Observer::prefer_pid`]).
 pub struct Mep2Observer {
     stopped: Arc<AtomicBool>,
     dirty: Arc<AtomicBool>,
+    preferred_pid: Arc<AtomicU32>,
+    wake: Arc<(Mutex<u64>, Condvar)>,
     state: Arc<Mutex<Option<LiveState>>>,
     events: Arc<Mutex<VecDeque<Event>>>,
 }
@@ -43,11 +46,15 @@ impl Mep2Observer {
     fn start_inner(dir: Option<PathBuf>, waker: Option<Arc<dyn Fn() + Send + Sync>>) -> Self {
         let stopped = Arc::new(AtomicBool::new(false));
         let dirty = Arc::new(AtomicBool::new(false));
+        let preferred_pid = Arc::new(AtomicU32::new(0));
+        let wake = Arc::new((Mutex::new(0u64), Condvar::new()));
         let state: Arc<Mutex<Option<LiveState>>> = Arc::new(Mutex::new(None));
         let events: Arc<Mutex<VecDeque<Event>>> = Arc::new(Mutex::new(VecDeque::new()));
 
         let t_stopped = stopped.clone();
         let t_dirty = dirty.clone();
+        let t_preferred_pid = preferred_pid.clone();
+        let t_wake = wake.clone();
         let t_state = state.clone();
         let t_events = events.clone();
 
@@ -58,6 +65,8 @@ impl Mep2Observer {
                     dir,
                     &t_stopped,
                     &t_dirty,
+                    &t_preferred_pid,
+                    &t_wake,
                     &t_state,
                     &t_events,
                     waker.as_deref(),
@@ -67,8 +76,20 @@ impl Mep2Observer {
         Self {
             stopped,
             dirty,
+            preferred_pid,
+            wake,
             state,
             events,
+        }
+    }
+
+    /// Pin discovery to `pid` (e.g. from an authenticated MEP-3 `Hello`) and
+    /// immediately wake the observer thread so attach/reconnect skips the idle
+    /// discovery sleep. Pass `None` (or `Some(0)`) to track any reachable host.
+    pub fn prefer_pid(&self, pid: Option<u32>) {
+        let target = pid.unwrap_or(0);
+        if self.preferred_pid.swap(target, Ordering::AcqRel) != target {
+            notify_wake(&self.wake);
         }
     }
 
@@ -93,6 +114,14 @@ impl Mep2Observer {
     /// Signals the background observer thread to exit.
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Relaxed);
+        notify_wake(&self.wake);
+    }
+}
+
+fn notify_wake(wake: &(Mutex<u64>, Condvar)) {
+    if let Ok(mut seq) = wake.0.lock() {
+        *seq = seq.wrapping_add(1);
+        wake.1.notify_all();
     }
 }
 
@@ -116,27 +145,38 @@ fn push_bounded<T>(queue: &mut VecDeque<T>, item: T) {
     queue.push_back(item);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn observer_loop(
     dir: Option<PathBuf>,
     stopped: &AtomicBool,
     dirty: &AtomicBool,
+    preferred_pid: &AtomicU32,
+    wake: &(Mutex<u64>, Condvar),
     state: &Mutex<Option<LiveState>>,
     events: &Mutex<VecDeque<Event>>,
     waker: Option<&(dyn Fn() + Send + Sync)>,
 ) {
     while !stopped.load(Ordering::Relaxed) {
+        let target_pid = preferred_pid.load(Ordering::Acquire);
         let discovered = match &dir {
             Some(path) => discover_instances_in(path),
             None => discover_instances(),
         };
-        let connected = discovered
-            .ok()
-            .into_iter()
-            .flatten()
-            .find_map(|desc| StatusClient::connect(&desc).ok().map(|c| (desc.pid, c)));
+        let mut candidates: Vec<_> = discovered.ok().into_iter().flatten().collect();
+        if target_pid != 0 {
+            // Prefer the launcher-pinned PID; fall back to any other host only
+            // if the pinned host isn't in the registry yet (e.g. mid-startup).
+            candidates.sort_by_key(|desc| u8::from(desc.pid != target_pid));
+        }
+        let connected = candidates.into_iter().find_map(|desc| {
+            if target_pid != 0 && desc.pid != target_pid {
+                return None;
+            }
+            StatusClient::connect(&desc).ok().map(|c| (desc.pid, c))
+        });
 
         let Some((pid, mut client)) = connected else {
-            sleep_interruptible(DISCOVER_INTERVAL, stopped);
+            wait_interruptible(DISCOVER_INTERVAL, stopped, wake);
             continue;
         };
 
@@ -151,6 +191,10 @@ fn observer_loop(
         mark_dirty(dirty, waker);
 
         while !stopped.load(Ordering::Relaxed) {
+            let wanted = preferred_pid.load(Ordering::Acquire);
+            if wanted != 0 && wanted != pid {
+                break;
+            }
             match client.next_message() {
                 Ok(Some(msg)) => {
                     if apply_message(msg, state, events) {
@@ -178,14 +222,14 @@ fn observer_loop(
     }
 }
 
-fn sleep_interruptible(total: Duration, stopped: &AtomicBool) {
-    let step = Duration::from_millis(100);
-    let mut elapsed = Duration::ZERO;
-    while elapsed < total && !stopped.load(Ordering::Relaxed) {
-        let wait = (total - elapsed).min(step);
-        std::thread::sleep(wait);
-        elapsed += wait;
+fn wait_interruptible(total: Duration, stopped: &AtomicBool, wake: &(Mutex<u64>, Condvar)) {
+    let Ok(guard) = wake.0.lock() else {
+        return;
+    };
+    if stopped.load(Ordering::Relaxed) {
+        return;
     }
+    let _ = wake.1.wait_timeout(guard, total);
 }
 
 fn map_online_state(s: &str) -> OnlineState {
@@ -226,6 +270,7 @@ fn apply_message(
             match state_msg {
                 StateMessage::Session(s) => {
                     live.activity = Activity::parse_mep2(&s.activity);
+                    live.mod_set_id = s.profile.unwrap_or_default();
                     live.replay_path = s.replay_path.unwrap_or_default();
                     true
                 }
@@ -361,6 +406,7 @@ mod tests {
                 && snap.activity == Activity::Match
                 && let Some(lm) = snap.match_state
             {
+                assert_eq!(snap.mod_set_id, "default");
                 assert_eq!(lm.stage_id, Some(31));
                 assert_eq!(lm.display_stage(), "Battlefield");
                 assert_eq!(lm.players.len(), 1);
