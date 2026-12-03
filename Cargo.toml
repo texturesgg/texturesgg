@@ -5,7 +5,6 @@ repository = "https://github.com/texturesgg/texturesgg"
 
 [workspace]
 members = [
-  "crates/gc-iso",
   "crates/dat-parser",
   "crates/melee-dat",
   "crates/dat-edit",
@@ -19,6 +18,7 @@ members = [
 resolver = "2"
 
 [workspace.dependencies]
+gc-iso = "0.3"
 gx-texture = "0.3"
 melee-pack = "0.1"
 melee-status = "0.2"

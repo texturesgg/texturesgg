@@ -17,7 +17,7 @@ dat-edit = { path = "../dat-edit" }
 dat-parser = { path = "../dat-parser" }
 melee-dat = { path = "../melee-dat" }
 # Reading costumes and references from the player's ISO, and installing.
-gc-iso = { path = "../gc-iso" }
+gc-iso.workspace = true
 # Where settings, the library and logs live.
 dirs = "5"
 serde = { version = "1", features = ["derive"] }

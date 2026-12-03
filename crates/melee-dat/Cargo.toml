@@ -24,7 +24,7 @@ thiserror = "2"
 
 [dev-dependencies]
 # The vanilla_files example and the melee-iso tests read a disc image.
-gc-iso = { version = "0.2.0", path = "../gc-iso" }
+gc-iso.workspace = true
 tempfile = "3"
 
 [lints]

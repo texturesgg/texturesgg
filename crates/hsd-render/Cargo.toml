@@ -25,7 +25,7 @@ required-features = ["cli"]
 bytemuck = "1"
 dat-parser = { version = "0.3.0", path = "../dat-parser" }
 # The regression reads its inputs out of a disc image.
-gc-iso = { version = "0.2.0", path = "../gc-iso", optional = true }
+gc-iso = { workspace = true, optional = true }
 # The CLI plays fighters and stages.
 melee-dat = { version = "0.3.0", path = "../melee-dat", optional = true }
 png = { version = "0.18", optional = true }
