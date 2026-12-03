@@ -564,6 +564,16 @@ impl Companion {
         }
     }
 
+    /// OS PID of the currently authenticated MEP-3 host, if known.
+    pub fn connected_pid(&self) -> Option<u32> {
+        let _ = self.is_restarting();
+        self.session
+            .lock()
+            .ok()
+            .and_then(|s| s.as_ref().map(|sess| sess.pid))
+            .filter(|&pid| pid != 0)
+    }
+
     /// Current authenticated MEP-3 session metadata, if connected or restarting.
     #[cfg(test)]
     pub fn session(&self) -> Option<Mep3Session> {

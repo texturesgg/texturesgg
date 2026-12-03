@@ -59,6 +59,13 @@ pub fn done(app: &mut App, done: Done) -> bool {
 /// timer ticking while actually searching. Returns true when anything shown
 /// may have changed.
 pub fn tick(app: &mut App, tx: &mut rune::Tx) -> bool {
+    if let Some(mep2) = app.mep2.as_deref() {
+        let pinned_pid = app
+            .companion
+            .as_deref()
+            .and_then(crate::companion::Companion::connected_pid);
+        mep2.prefer_pid(pinned_pid);
+    }
     let mut changed = app
         .companion
         .as_deref()
